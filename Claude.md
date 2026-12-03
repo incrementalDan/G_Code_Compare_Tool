@@ -32,9 +32,11 @@ gcode-compare/
 │   ├── info.js         — in-app Info popup: what is / isn't checked
 │   └── hover-help.js   — bottom info panel: meaning/values of G/M/words/#vars + Zappettini wiki links
 ├── posts/              — shop Fusion post processors (reference only, not loaded)
+│   ├── Brother Speedio M multi-tasking - APW_v7.2.cps   (v7.2 / name-first layout)
 │   ├── Brother Speedio M multi-tasking - APW_v8_9_1.cps
 │   └── Brother Speedio R - APW_R_v2.cps
-├── Examples/           — O1158 (old layout), O1268 (new divider layout, R post)
+├── Examples/           — O1158 (old layout), O1268 (new divider layout, R post),
+│                         O1095_old_post (old) + O1095_v7.2_post (v7.2) — same job
 ├── tests/
 │   └── engine.test.js  — diff engine tests (run: node tests/engine.test.js)
 └── CLAUDE.md
@@ -109,7 +111,16 @@ Plain Node, no npm. Add a test for every new rule.
 - `markJumpTargets`: N labels that a GOTO or M99 Pn targets get jumpTarget = true.
 
 **Toolpath segmentation** (`segmentIntoToolpaths`) — Brother Speedio / Fusion 360.
-Two post layouts. The new one is tried first (`segmentByDividers`):
+Three post layouts, one detector each. Each file is read on its own (left and
+right may differ). Divider is tried first; if none, `segmentLegacy` (old) and
+`segmentNameFirst` (v7.2) both run and the one with the higher
+`toolCallCoverage` wins (G100 tool calls that have a toolpath start between
+them and the previous tool call). Old wins a tie; v7.2 beats the G100-only
+fallback on a tie (it gives names). Every toolpath carries `layout`.
+`layoutInfo(toolpaths, parsed)` -> { layout, unsplit, toolCalls };
+computeSemanticDiff returns leftLayout / rightLayout. app.js shows
+"Layout: old / v7.2" in the status bar and warns when unsplit > 0.
+- Divider layout (`segmentByDividers`):
 - New layout (APW M post v8.8.1+, R post v2.1+): a divider comment
   `(----------)` (10+ dashes) starts each toolpath. Dividers with an M06 or no
   motion before the next divider (header tool list, tool-setting block) are skipped.
@@ -117,7 +128,18 @@ Two post layouts. The new one is tried first (`segmentByDividers`):
   length check IF/GOTO block) is [job - tool desc], operation name, strategy.
   name = operation name, opType = strategy, jobTool = job/tool comment.
   startLine = anchorLine = divider line. layout = 'divider'.
-- Old layout (layout = 'blank-comments'), used when no valid dividers:
+- v7.2 layout (`segmentNameFirst`, layout = 'name-first', APW M post v7.2,
+  posts/Brother Speedio M multi-tasking - APW_v7.2.cps):
+  blank, (op name), setup lines (G55 M442 G00 A C G68.2 M443...), (job - tool),
+  (strategy), M01, G100. Same-tool toolpaths: blank, (op name), (job - tool),
+  (strategy), moves. A start counts only when a job/tool comment
+  (`isJobToolComment`: ends in " - " + a header tool description, or has
+  G54-G59 before " - ") follows before any XYZ move, G100 or blank line. The
+  first comment must not itself be job/tool (that is the old layout).
+  anchorLine = op name line. `labelLines` = job/tool + strategy lines:
+  markCommentRoles marks them 'label' (not compared). startLine from the
+  shared `expandPreamble` (same walk-back as the old layout).
+- Old layout (layout = 'blank-comments', `segmentLegacy`), used when no valid dividers:
 - Pass 1 (primary): blank line followed by 2+ consecutive comment-only lines.
   Comments are [job - tool desc], operation name, [more]: name = 2nd comment.
 - Pass 2: finds G100 tool call lines (with T and X/Y or S or M03/M04)
@@ -131,8 +153,20 @@ Two post layouts. The new one is tried first (`segmentByDividers`):
   spindleSpeed, startLine, anchorLine, g100Line, endLine }
 - anchorLine = first comment line of the pair (toolpath name). g100Line = the
   associated G100 line or -1.
-- Fallback to G100-only detection if no comment-pairs found
-- Fallback to comment-based sections if no anchors at all
+- Fallback to G100-only detection if no comment-pairs found (layout = 'g100-only')
+- Fallback to comment-based sections if no anchors at all (layout = 'sections')
+
+**Adding a new post layout** (checklist):
+1. Get a real file posted with it + the same job from a known layout, and the .cps (put in posts/).
+2. Strip part numbers from the top comments; add both files to Examples/.
+3. Write a detector `segmentXxx(lines, parsedLines, g100Anchors, headerEndLine)` that
+   returns toolpath objects (name, opType, jobTool, layout, toolNumber, startLine,
+   anchorLine, g100Line, labelLines) or null. Require a confirming comment so it
+   cannot fire on other layouts.
+4. Add it to the pick in `segmentIntoToolpaths` (coverage score). Old files must not change.
+5. Tests: toolpath count, names/tools match the known-layout file in order, every
+   tool call split (layoutInfo.unsplit 0), pair compare has no only-left/right.
+6. Add a short name in app.js LAYOUT_NAMES / LAYOUT_HINTS and a line in info.js pass 2.
 
 **Diff notes**: a tokenDiff may carry `note` (arcFormat, rotaryWrap). app.js
 applyAnnotations shows it as a grey note after the line on both sides,

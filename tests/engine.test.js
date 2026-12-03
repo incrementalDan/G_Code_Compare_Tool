@@ -205,7 +205,64 @@ test('old-layout file matches new-layout file by op name + tool', () => {
   const r = diff(oldL, newL);
   eq(r.tpMatches.filter(m => m.left && m.right && m.left.type === 'toolpath').length, 1);
 });
-test('G54.1 P2 vs P3 is a work offset change', () => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
+// v7.2 (name-first) layout: (op name) on its own, then setup lines, then (job - tool) (strategy)
+const o1095old = loadFile('O1095_old_post.NC');
+const o1095v72 = loadFile('O1095_v7.2_post.NC');
+test('old layout still read as before: O1095 old post', () => {
+  const t = tpOnly(o1095old);
+  eq(t.length + '|' + t[0].layout + '|' + t[0].name + '|T' + t[0].toolNumber, '84|blank-comments|ROUGH 1ST|T14');
+});
+test('v7.2 layout: 84 toolpaths in O1095 v7.2 post', () => {
+  const t = tpOnly(o1095v72);
+  eq(t.length + '|' + t[0].layout, '84|name-first');
+});
+test('v7.2 layout: name, strategy, tool, job/tool', () => {
+  const t = tpOnly(o1095v72);
+  eq(t[0].name + '|' + t[0].opType + '|T' + t[0].toolNumber, 'ROUGH 1ST|ADAPTIVE|T14');
+  eq(t[1].name + '|' + t[1].jobTool, 'FINISH OUTER MOST SIDES|A SIDE  G55 - 0.75 EM 3FL 2.5LOC AL');
+  eq(t[5].name + '|T' + t[5].toolNumber + '|' + t[5].g100Line, 'SPOT DRILL OUT BIGGERSIDE HOLES|T5|-1'); // same tool, no G100
+});
+test('v7.2 layout: same names and tools as the old post, in order', () => {
+  const a = tpOnly(o1095old).map(t => t.name + '|T' + t.toolNumber).join(';');
+  const b = tpOnly(o1095v72).map(t => t.name + '|T' + t.toolNumber).join(';');
+  eq(b, a);
+});
+test('v7.2 layout: every tool call split, layout reported', () => {
+  const i = DE.layoutInfo(o1095v72.T, o1095v72.P);
+  eq(i.layout + '|' + i.unsplit + '|' + i.toolCalls, 'name-first|0|39');
+});
+test('old post vs v7.2 post: every toolpath pairs up, moved header comments not flagged', () => {
+  const r = diff(o1095old.L, o1095v72.L);
+  eq(r.tpMatches.filter(m => !m.left || !m.right).length, 0);
+  const flagged = r.ops.filter(o => o.type !== 'equal' && o.type !== 'ignored' && o.type !== 'tolerance');
+  const labelHits = flagged.filter(o => {
+    const t = (o.leftIdx >= 0 ? o1095old.L[o.leftIdx] : '') + (o.rightIdx >= 0 ? o1095v72.L[o.rightIdx] : '');
+    return /^\((A SIDE|ADAPTIVE|CONTOUR2D|DRILL|FACE)/.test(t.trim());
+  });
+  eq(labelHits.length, 0);
+});
+const nf = ['%', 'O1', '(T1 - 1/2 EM - HLDR=X)', '(T2 - 1/4 DRILL - HLDR=Y)', 'G90', '',
+  '(POCKET A)', 'G55', 'M442', 'G00 A0. C0.', '(JOB G55 - 1/2 EM)', '(POCKET2D)', 'M01',
+  'N10 G100 T1 X0. Y0. Z1. S1000 M3', 'G1 Z-.1 F10.', 'G0 Z1.', '',
+  '(DRILL B)', 'G55', '(JOB G55 - 1/4 DRILL)', '(DRILL)', 'N20 G100 T2 X1. Y1. Z1. S2000 M3', 'G81 Z-.5 R.1 F5.', 'G80', 'M30'];
+test('v7.2 layout: small file, two toolpaths', () => {
+  const P = nf.map(DE.parseGCodeLine);
+  const t = DE.segmentIntoToolpaths(nf, P).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name + '|' + x.opType + '|T' + x.toolNumber).join(';'), 'POCKET A|POCKET2D|T1;DRILL B|DRILL|T2');
+});
+test('v7.2 layout: lone comment with no (job - tool) after it does not start a toolpath', () => {
+  const L = nf.slice(0, 15).concat(['', '(JUST A NOTE)', 'G1 X2.', 'G0 Z1.']).concat(nf.slice(16));
+  const P = L.map(DE.parseGCodeLine);
+  const t = DE.segmentIntoToolpaths(L, P).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name).join(';'), 'POCKET A;DRILL B');
+});
+test('unrecognized layout: tool calls not split are counted', () => {
+  const L = ['%', 'O1', 'G90', '', '(JOB - 1/2 EM)', '(POCKET A)', 'N10 G100 T1 X0. Y0. Z1. S1000 M3', 'G1 Z-.1 F10.',
+    'G0 Z1.', 'N20 G100 T2 X1. Y1. Z1. S2000 M3', 'G1 Z-.5 F5.', 'M30'];
+  const P = L.map(DE.parseGCodeLine);
+  eq(DE.layoutInfo(DE.segmentIntoToolpaths(L, P), P).unsplit, 1);
+});
+test('G54.1 P2 vs P3 is a work offset change',() => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
 
 console.log('Feeds & Speeds');
 const feeds1268 = FD.analyzeFile(o1268.P, o1268.T);

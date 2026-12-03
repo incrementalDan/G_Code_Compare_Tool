@@ -1039,17 +1039,50 @@ N120 M30`;
 
     updateSettingsIndicator();
     updateDecimalIndicator(leftLines, rightLines);
+    updateLayoutIndicator(leftLines, rightLines);
 
     // Warnings: line count, toolpath order
     const center = document.getElementById('status-center');
     const warn = [];
+    const unsplit = (side, n) => n > 0 ? `\u26A0 ${side}: ${n} tool call${n > 1 ? 's' : ''} not split into toolpaths \u2014 post layout not recognized` : '';
+    if (lastDiffResult && leftLines > 0) warn.push(unsplit('Left', (lastDiffResult.leftLayout || {}).unsplit || 0));
+    if (lastDiffResult && rightLines > 0) warn.push(unsplit('Right', (lastDiffResult.rightLayout || {}).unsplit || 0));
     if (leftLines > 0 && rightLines > 0) {
       const ratio = Math.abs(leftLines - rightLines) / Math.max(leftLines, rightLines);
       if (ratio > 0.1) warn.push('\u26A0 Line count differs significantly \u2014 verify correct files are loaded');
       const moved = currentToolpaths.left.filter(t => t.movedPeer).length;
       if (moved) warn.push(`\u26A0 Toolpath order changed (${moved} moved)`);
     }
-    center.textContent = warn.join('   ');
+    center.textContent = warn.filter(Boolean).join('   ');
+  }
+
+  /** Status bar: which post layout each file was read with (see segmentIntoToolpaths). */
+  const LAYOUT_NAMES = {
+    'divider': 'divider',
+    'blank-comments': 'old',
+    'name-first': 'v7.2',
+    'g100-only': 'G100 only',
+    'sections': 'comments only'
+  };
+  const LAYOUT_HINTS = {
+    'divider': 'divider: (----------) starts each toolpath (APW M v8.8.1+, R v2.1+)',
+    'blank-comments': 'old: blank line, (job - tool), (op name)',
+    'name-first': 'v7.2: blank line, (op name), setup lines, (job - tool), (strategy)',
+    'g100-only': 'G100 only: no toolpath name comments found, split at tool calls',
+    'sections': 'comments only: no tool calls found, split at long comments'
+  };
+  function updateLayoutIndicator(leftLines, rightLines) {
+    const el = document.getElementById('stat-layout');
+    if (!el) return;
+    const r = lastDiffResult;
+    const one = (info, n) => !n ? '–' : (info && info.layout ? (LAYOUT_NAMES[info.layout] || info.layout) : 'none');
+    const L = r && r.leftLayout, R = r && r.rightLayout;
+    el.textContent = one(L, leftLines) + ' / ' + one(R, rightLines);
+    const hint = (side, info, n) => n && info && info.layout ? `${side}: ${LAYOUT_HINTS[info.layout] || info.layout}` +
+      (info.unsplit ? ` \u2014 ${info.unsplit} of ${info.toolCalls} tool calls not split` : '') : '';
+    el.title = ['How each file was split into toolpaths', hint('Left', L, leftLines), hint('Right', R, rightLines)]
+      .filter(Boolean).join('\n');
+    el.classList.toggle('status-warn', !!((L && L.unsplit && leftLines) || (R && R.unsplit && rightLines)));
   }
 
   /** Status bar: shows when any compare setting is not the factory default. */

@@ -60,7 +60,8 @@ const Info = (() => {
       G90/G91, the last position and the active F. Finds the N labels a GOTO or M99 P jumps to.
       Characters it cannot read (like <code>*</code> or <code>X1..5</code>) are kept and compared.</div></li>
     <li><span class="pass-num">2</span><div><b>Split into toolpaths</b>
-      Two post layouts are recognised:
+      Each file is read on its own, so left and right may use different layouts.
+      Three post layouts are recognised:
       <ul class="info-list">
         <li><b>New</b> (APW M post v8.8.1+, R post v2.1+): each toolpath starts at a divider
           comment <code>(-----)</code>. The comments just above the first code line are
@@ -68,7 +69,17 @@ const Info = (() => {
           tool-setting block (followed by <code>M06</code>) are skipped.</li>
         <li><b>Old</b>: a blank line then 2+ comment lines: job/tool, then <b>operation name</b>.
           Setup lines before it (G28, G53, M05, M09, rapids…) join that toolpath.</li>
+        <li><b>v7.2</b> (APW M post v7.2): a blank line then the <b>operation name</b> alone, then
+          setup lines (G55, M442, rotary moves…), then job/tool and <b>strategy</b> just above
+          M01 / G100. Only counts when a job/tool comment (ends in a header tool description,
+          or has G54–G59 before the “ - ”) comes before any XYZ move. The job/tool and strategy
+          comments are labels: not compared.</li>
       </ul>
+      With no divider, the layout that starts a toolpath before the most G100 tool calls wins
+      (old wins a tie). If neither fits: split at G100 lines only, else at long comments.
+      The status bar <b>Layout</b> shows which was used (left / right).
+      If any G100 tool call is not split into its own toolpath, the status bar warns
+      <b>tool calls not split</b> — the post layout is not recognised; check toolpath labels.
       A <code>G100</code> with T and X/Y, S, or M3/M4 gives the tool number. Toolpaths with no
       G100 keep the previous tool. Also finds the Program Header and Program End (M30).</div></li>
     <li><span class="pass-num">3</span><div><b>Match toolpaths</b>
@@ -324,8 +335,9 @@ const Info = (() => {
     <li><b>Commented-out code</b> is spotted when the comment reads as G-code (a G/M/T/S/F or axis word, nothing unreadable).
       A comment of plain words is a note.</li>
     <li><b>G92</b> counts as an offset only with axis words. <code>G92 S.. Q..</code> (spindle clamp in turning) is a normal G-code.</li>
-    <li><b>Toolpath detection</b> is tuned for Fusion 360 posts on Brother (G100 tool calls).
-      Other posts fall back to G100-only or comment-based sections. Check toolpath labels look right.</li>
+    <li><b>Toolpath detection</b> is tuned for Fusion 360 posts on Brother (G100 tool calls), layouts
+      old / v7.2 / divider. Other posts fall back to G100-only or comment-based sections. Check the status bar
+      <b>Layout</b> and that toolpath labels look right.</li>
     <li><b>Very different large toolpaths</b> (thousands of edits) are compared line by line in order.
       Everything still shows, but pairing may be off.</li>
     <li><b>Work offsets G154 Pn</b> are compared as normal G/P words, not as work offsets.</li>
@@ -343,8 +355,10 @@ const Info = (() => {
     <tr><td>Legend (top strip)</td><td>Click Work Offset, Minor, Added or Removed to hide that kind: no gutter mark, skipped by F7, line shown plain. Still counted in the status bar. Critical can't be hidden. Click again to show.</td></tr>
     <tr><td>Toolpath header bar</td><td>Shows the current toolpath. Click for the list; click a row to jump. Both lists line up and scroll together; a hatched blank row means that toolpath is not in that file. Ticking a box (show/hide or TOL) ticks its match on the other side too.</td></tr>
     <tr><td>Status bar</td><td>Toolpath counts, Work offset / Critical / Minor counts, line counts.
-      Warns if line counts differ by more than 10% and if the toolpath order changed. Right side: control, units per file
-      (G20 inch / G21 mm — red if they differ), <b>No-decimal check</b> (ON/OFF + lines without a decimal; click to step
+      Warns if line counts differ by more than 10%, if the toolpath order changed, and if a file has G100 tool calls
+      not split into toolpaths. Right side: control, units per file
+      (G20 inch / G21 mm — red if they differ), <b>Layout</b> (post layout per file: old / v7.2 / divider; point at it
+      for details; amber if a tool call was not split), <b>No-decimal check</b> (ON/OFF + lines without a decimal; click to step
       through them), <b>Settings</b> (amber “⚠ Settings changed” when any compare setting or threshold is not the default —
       point at it for the list, click to open settings), and the pane, line and column of the cursor.</td></tr>
     <tr><td>Click code</td><td>Info panel at the bottom: value, meaning and a wiki link. Pointing updates it while open.</td></tr>
