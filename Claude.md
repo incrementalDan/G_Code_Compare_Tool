@@ -607,7 +607,8 @@ This list will grow — add new rules to classifyTokens only.
 | Expression value | critical | Same expression text, different worked-out value (exprValue-X) |
 | Expression same value | minor | Different text, same known value: X#101 vs X1.5 with #101 = 1.5 (exprSame-X) |
 | Params / other words | critical | R/P/Q/L or unrecognized letter difference |
-| Arc R | coordinate (tolerance) | R value change when both lines are G2/G3 (canned cycle R stays critical) |
+| Arc R | coordinate (tolerance) | R value change when both lines are G2/G3 |
+| Canned cycle R | coordinate (tolerance) | R value change when both lines are in a canned cycle (G73-G89); R on one side only stays critical. Q / P / L stay critical |
 | Arc format | coordinate (tolerance) | Same G2/G3, R on one side, I/J/K on the other (arcFormatDiff): radius delta graded by tolerance, note "same arc". Critical if R sign picks the other side of 180°, I/J/K is a full circle, or start point unknown. Plane from trackContext (G17/G18/G19) |
 | Rotary rollover | critical | A/B/C values one full turn apart (field rotaryWrap-X, with note). Kept red: rollover / turn direction |
 | Block delete | critical | / on one side only (unless Ignore block delete) |

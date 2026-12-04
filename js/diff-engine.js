@@ -1475,9 +1475,12 @@ const DiffEngine = (() => {
     // G54.1 Pn: the P word picks the work offset. On G10/G52/G92 lines, P/L/R are offset data.
     const extWO = parsedA.gCodes.some(g => codeNum(g) === 54.1) || parsedB.gCodes.some(g => codeNum(g) === 54.1);
     // R on an arc (G2/G3 both sides) is geometry, graded by tolerance like I/J/K.
-    // R in a canned cycle is the retract plane and stays critical.
+    // R in a canned cycle (G73-G89 both sides) is the retract plane height,
+    // graded by tolerance like Z. R written on one side only stays critical.
     const ARC = new Set(['G2', 'G3']);
     const arcBoth = ARC.has(normCode(motionA || '')) && ARC.has(normCode(motionB || ''));
+    const isCycle = m => { const n = codeNum(m || ''); return n >= 73 && n <= 89 && n !== 80; };
+    const cycleBoth = isCycle(motionA) && isCycle(motionB);
 
     // --- Params (R, P, Q, L) and unrecognized words (U, V, W, E ...) ---
     for (const ttype of ['param', 'other']) {
@@ -1494,9 +1497,10 @@ const DiffEngine = (() => {
         if (va === undefined || vb === undefined || Math.abs(va - vb) > FP_EPS) {
           const wo = (extWO && k === 'P') || (offsetLine && ttype === 'param');
           const arcR = !wo && arcBoth && ttype === 'param' && k === 'R' && va !== undefined && vb !== undefined;
+          const cycleR = !wo && cycleBoth && ttype === 'param' && k === 'R' && va !== undefined && vb !== undefined;
           tokenDiffs.push({ field: wo ? 'workOffset' : ttype + '-' + k,
-            severity: wo ? 'workoffset' : (arcR ? 'coordinate' : 'critical'),
-            leftVal: va, rightVal: vb, delta: arcR ? Math.abs(va - vb) : undefined,
+            severity: wo ? 'workoffset' : (arcR || cycleR ? 'coordinate' : 'critical'),
+            leftVal: va, rightVal: vb, delta: arcR || cycleR ? Math.abs(va - vb) : undefined,
             leftTokens: tA.filter(t => t.param === k),
             rightTokens: tB.filter(t => t.param === k) });
         }

@@ -306,6 +306,17 @@ test('single-comment file pairs with a v7.2 file of the same job by name + tool'
   eq(r.leftLayout.layout + '|' + r.rightLayout.layout, 'single-comment|name-first');
   eq(r.tpMatches.filter(m => m.left && m.right && m.left.type === 'toolpath').length, 3);
 });
+test('canned cycle R graded by tolerance like X/Y/Z', () => {
+  eq(types(['G83 X1. Y1. Z-.75 R1.0358 Q.2 F20.'], ['G83 X1. Y1. Z-.75 R1.0359 Q.2 F20.']), 'tolerance');
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 R.105 F10.']), 'minor');
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 R.2 F10.']), 'bigmove');
+});
+test('canned cycle R missing, Q / P change, and G68 R stay critical', () => {
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 F10.']), 'critical');
+  eq(types(['G83 X1. Z-.5 R.1 Q.2 F10.'], ['G83 X1. Z-.5 R.1 Q.2001 F10.']), 'critical');
+  eq(types(['G82 X1. Z-.5 R.1 P500 F10.'], ['G82 X1. Z-.5 R.1 P501 F10.']), 'critical');
+  eq(types(['G68 X0. Y0. R45.'], ['G68 X0. Y0. R45.0001']), 'critical');
+});
 test('G54.1 P2 vs P3 is a work offset change',() => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
 
 console.log('Feeds & Speeds');
@@ -396,8 +407,8 @@ test('arc R small change graded by tolerance', () =>
   eq(opAt(['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5'], ['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5004'], 1), 'tolerance'));
 test('arc R big change is a big move', () =>
   eq(opAt(['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5'], ['G1 X0. Y0. F10.', 'G2 X1. Y1. R.6'], 1), 'bigmove'));
-test('canned cycle R change stays critical', () =>
-  eq(opAt(['G81 Z-1. R.1 F10.'], ['G81 Z-1. R.1004 F10.'], 0), 'critical'));
+test('canned cycle R change graded by tolerance (was critical)', () =>
+  eq(opAt(['G81 Z-1. R.1 F10.'], ['G81 Z-1. R.1004 F10.'], 0), 'tolerance'));
 test('macro number format: #100=5. equals #100=5.0', () => eq(opAt(['#100=5.'], ['#100=5.0'], 0), 'equal'));
 test('macro value change still critical', () => eq(opAt(['#100=5.'], ['#100=6.'], 0), 'critical'));
 test('redundant Z (same as active) is minor', () =>

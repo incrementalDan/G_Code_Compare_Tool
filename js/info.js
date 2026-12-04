@@ -97,7 +97,7 @@ const Info = (() => {
     <li><span class="pass-num">5</span><div><b>Compare each line pair</b>
       Every word is compared. See <a href="#info-always">Always checked</a>.</div></li>
     <li><span class="pass-num">6</span><div><b>Grade coordinate changes</b>
-      Coordinate-only changes (incl. arc R on G2/G3) are graded by size using the tolerance thresholds.
+      Coordinate-only changes (incl. arc R on G2/G3 and canned cycle R) are graded by size using the tolerance thresholds.
       Not in G91 (incremental) and not on offset lines (G10/G52/G92): there any change is flagged.</div></li>
     <li><span class="pass-num pass-filter">F</span><div><b>Your filters</b>
       Settings, tolerance and show/hide decide what is shown. Critical items always show.</div></li>
@@ -148,7 +148,8 @@ const Info = (() => {
     <tr><td>Variable word vs number with the same known value (<code>X#101</code> vs <code>X1.5</code>, #101 = 1.5)</td><td>${AMBER}</td><td></td></tr>
     <tr><td>Variable word vs number when the value is unknown (machine value, loop, call)</td><td>${RED}</td><td>${ALWAYS}</td></tr>
     <tr><td>N label that a GOTO or M99 P jumps to (even with Ignore N-numbers on)</td><td>${RED}</td><td>${ALWAYS}</td></tr>
-    <tr><td>R/P/Q/L (canned cycle R = retract plane) and any other letter (U, V, W, E…)</td><td>${RED}</td><td>${ALWAYS}</td></tr>
+    <tr><td>R/P/Q/L and any other letter (U, V, W, E…). Exception: canned cycle R (G73–G89, retract plane)
+      written on both sides is graded by tolerance like X/Y/Z</td><td>${RED}</td><td>${ALWAYS}</td></tr>
     <tr><td>Program number O</td><td>${AMBER}</td><td></td></tr>
   </table>
 
