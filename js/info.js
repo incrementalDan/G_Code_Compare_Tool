@@ -201,6 +201,11 @@ const Info = (() => {
   <p>For a change you expect (G54 → G56, Z.245 → Z.345): click the word, then <b>Accept everywhere</b>.
   Every line with that exact old → new change goes plain and is not counted. Other changes on the
   same line still show. Accepted rules are listed in the legend strip: ✕ to undo, Show to see them again.
+  <br><b>Built-in (auto) accepts</b>, on by default: the clamp-line comments the APW v7.2 post leaves out —
+  <code>(UNCLAMP A-AXIS)</code>, <code>(UNCLAMP C-AXIS)</code>, <code>(CLAMP A-AXIS)</code>, <code>(CLAMP C-AXIS)</code>
+  added or removed on a line (e.g. <code>M442 (UNCLAMP A-AXIS)</code> vs <code>M442</code>). Only that comment;
+  the M-code is still compared, and a changed comment is still flagged. Listed as <b>auto:</b> in the strip when
+  they match; ✕ turns one off, <b>Clear all</b> turns them all off, New / Swap turn them back on.
   Not saved between sessions.</p>
 
   <h4>Show / hide toolpath <span class="info-where">☑ on each toolpath row</span></h4>

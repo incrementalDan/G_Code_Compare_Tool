@@ -57,7 +57,10 @@ const App = (() => {
   let assumptions = { left: new Map(), right: new Map() };
   // Accepted changes: acceptKey -> label ("G54 -> G56"). Whole file, exact match,
   // not saved between sessions. showAccepted shows them in their old colors.
-  let accepts = new Map();
+  // Built-in accepts (known post differences, e.g. clamp-line comments) start on;
+  // New / Swap turn them back on, Clear all turns them off too.
+  const BUILT_IN_ACCEPTS = DiffEngine.builtInAccepts();
+  let accepts = new Map(BUILT_IN_ACCEPTS);
   let showAccepted = false;
 
   // === Example data ===
@@ -479,6 +482,7 @@ N120 M30`;
     if (!leftText && !rightText) {
       currentDiff = [];
       lastDiffResult = null;
+      updateAcceptBanner();
       clearDecorations();
       applyAnnotations();
       if (typeof HoverHelp !== 'undefined') HoverHelp.refresh();
@@ -509,6 +513,7 @@ N120 M30`;
     });
     currentDiff = diffResult.ops;
     lastDiffResult = diffResult;
+    updateAcceptBanner(); // built-in accepts show only when they match these files
     const prevToolpaths = currentToolpaths;
     currentToolpaths = { left: diffResult.leftToolpaths, right: diffResult.rightToolpaths };
     currentTpMatches = diffResult.tpMatches || [];
@@ -608,9 +613,10 @@ N120 M30`;
     updateAcceptBanner();
   }
 
-  function clearAccepts(rerun) {
+  /** keepBuiltIn: New / Swap keep the built-in accepts; Clear all removes them too. */
+  function clearAccepts(rerun, keepBuiltIn = true) {
     const had = accepts.size > 0;
-    accepts = new Map();
+    accepts = keepBuiltIn ? new Map(BUILT_IN_ACCEPTS) : new Map();
     showAccepted = false;
     updateAcceptBanner();
     if (had && rerun) runDiff();
@@ -636,11 +642,15 @@ N120 M30`;
   function updateAcceptBanner() {
     const el = document.getElementById('accept-banner');
     if (!el) return;
-    if (!accepts.size) { el.hidden = true; el.innerHTML = ''; return; }
     const counts = acceptCounts();
-    const items = [...accepts].map(([key, label]) =>
-      `<button data-key="${escAttr(key)}" title="Stop accepting this change">` +
-      `${escHtml(label)} (${counts.get(key) || 0}) \u2715</button>`);
+    // Built-in accepts are listed only when they matched something in these files
+    const shown = [...accepts].filter(([key]) => !BUILT_IN_ACCEPTS.has(key) || counts.get(key));
+    if (!shown.length) { el.hidden = true; el.innerHTML = ''; return; }
+    const items = shown.map(([key, label]) => {
+      const auto = BUILT_IN_ACCEPTS.has(key);
+      return `<button data-key="${escAttr(key)}" title="${auto ? 'Accepted automatically (known post difference). ' : ''}Stop accepting this change">` +
+        `${auto ? 'auto: ' : ''}${escHtml(label)} (${counts.get(key) || 0}) \u2715</button>`;
+    });
     el.hidden = false;
     el.innerHTML = `<span title="Exact old \u2192 new changes you accepted. Whole file. Not saved.">Accepted:</span>${items.join('')}` +
       `<button data-show="1" title="Show accepted changes in their normal colors">${showAccepted ? 'Hide' : 'Show'}</button>` +
@@ -718,7 +728,7 @@ N120 M30`;
     if (acc) acc.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.clearAll) { clearAccepts(true); return; }
+      if (b.dataset.clearAll) { clearAccepts(true, false); return; }
       if (b.dataset.show) { showAccepted = !showAccepted; applyDecorations(); updateAcceptBanner(); return; }
       if (b.dataset.key) toggleAccept(b.dataset.key);
     });

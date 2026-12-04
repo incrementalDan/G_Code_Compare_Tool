@@ -262,6 +262,22 @@ test('unrecognized layout: tool calls not split are counted', () => {
   const P = L.map(DE.parseGCodeLine);
   eq(DE.layoutInfo(DE.segmentIntoToolpaths(L, P), P).unsplit, 1);
 });
+test('built-in accepts: clamp-line comment dropped (v7.2) is accepted, M-code still compared', () => {
+  const acc = new Set(DE.builtInAccepts().keys());
+  const run = (a, b) => DE.computeSemanticDiff(a, b, {
+    rules: DEFAULT_RULES, minorThreshold: 0.001, majorThreshold: 0.01, accepts: acc }).ops.map(o => o.type).join(',');
+  eq(run(['M442 (UNCLAMP A-AXIS)', 'M445 (CLAMP C-AXIS)'], ['M442', 'M445']), 'accepted,accepted');
+  eq(run(['M442'], ['M442 (UNCLAMP A-AXIS)']), 'accepted');
+  eq(run(['M442 (UNCLAMP A-AXIS)'], ['M443']), 'critical');
+  eq(run(['M442 (UNCLAMP A-AXIS)'], ['M442 (UNCLAMP B-AXIS)']), 'critical');
+  eq(run(['M00 (CHECK PART)'], ['M00']), 'critical');
+});
+test('built-in accepts: O1095 old vs v7.2 leaves no clamp comment flagged', () => {
+  const r = DE.computeSemanticDiff(o1095old.L, o1095v72.L, {
+    rules: DEFAULT_RULES, minorThreshold: 0.001, majorThreshold: 0.01, accepts: new Set(DE.builtInAccepts().keys()) });
+  eq(r.ops.filter(o => o.type === 'critical' && /CLAMP/.test(o1095old.L[o.leftIdx] || '')).length, 0);
+  eq(r.ops.filter(o => o.type === 'accepted').length, 228);
+});
 test('G54.1 P2 vs P3 is a work offset change',() => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
 
 console.log('Feeds & Speeds');

@@ -1560,6 +1560,23 @@ const DiffEngine = (() => {
     return d.field + '|' + L.join(' ') + '>' + R.join(' ');
   }
 
+  /**
+   * Built-in accepts: known post differences that are not worth flagging.
+   * APW M post v7.2 drops the comments on the A/C clamp lines
+   * ("M442 (UNCLAMP A-AXIS)" -> "M442"). Only that comment, added or removed,
+   * is accepted; the M-code is still compared. Returns acceptKey -> label.
+   */
+  const BUILT_IN_ACCEPT_COMMENTS = ['UNCLAMP A-AXIS', 'UNCLAMP C-AXIS', 'CLAMP A-AXIS', 'CLAMP C-AXIS'];
+  function builtInAccepts() {
+    const m = new Map();
+    for (const c of BUILT_IN_ACCEPT_COMMENTS) {
+      const w = ('(' + c + ')').replace(/\s+/g, '').toUpperCase();
+      m.set('comment|' + w + '>', '(' + c + ') \u2192 (none)');
+      m.set('comment|>' + w, '(none) \u2192 (' + c + ')');
+    }
+    return m;
+  }
+
   /** Readable label for an accept rule, as written in the files: "G54 -> G56". */
   function acceptLabel(d) {
     const w = toks => (toks && toks.length) ? toks.map(t => String(t.text).trim()).join(' ') : '(none)';
@@ -2691,6 +2708,7 @@ const DiffEngine = (() => {
     computeSemanticDiff,
     acceptKey,
     acceptLabel,
+    builtInAccepts,
     alignRows,
     summarizeChanges,
     countStats

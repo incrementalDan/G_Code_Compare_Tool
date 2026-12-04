@@ -545,7 +545,12 @@ scroll through code) is not built. Evaluate whether the dropdown is sufficient.
 - Rule = exact old -> new words for one token diff: `DiffEngine.acceptKey(d)`
   (field + words, numbers in one form: Z.245 = Z0.2450)
 - Whole file, paired lines only (added / removed lines are never accepted)
-- Not saved. Cleared on New and Swap
+- Not saved. Cleared on New and Swap (built-ins come back on)
+- Built-in accepts: `DiffEngine.builtInAccepts()` (acceptKey -> label), on by
+  default. Today: the clamp-line comments the APW v7.2 post drops
+  ((UNCLAMP A-AXIS) / (UNCLAMP C-AXIS) / (CLAMP A-AXIS) / (CLAMP C-AXIS)),
+  added or removed only. Strip lists them as "auto:" only when they match.
+  Clear all turns them off too. Add new known post differences there + a test.
 - Engine: `opts.accepts` (Set of keys) -> `applyAccepts` marks `d.accepted`,
   re-grades the line from what is left. Nothing left -> type 'accepted'
   (acceptedType = old type). Runs before alwaysShow, so accepted never forces
