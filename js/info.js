@@ -67,7 +67,7 @@ const Info = (() => {
           comment <code>(-----)</code>. The comments just above the first code line are
           job/tool, <b>operation name</b>, <b>strategy</b>. Dividers in the header tool list and
           tool-setting block (followed by <code>M06</code>) are skipped.</li>
-        <li><b>Old</b>: a blank line then 2+ comment lines: job/tool, then <b>operation name</b>.
+        <li><b>Old</b> (APW M post v5.1 and older): a blank line then 2+ comment lines: job/tool, then <b>operation name</b>.
           Setup lines before it (G28, G53, M05, M09, rapids…) join that toolpath.</li>
         <li><b>v7.2</b> (APW M post v7.2): a blank line then the <b>operation name</b> alone, then
           setup lines (G55, M442, rotary moves…), then job/tool and <b>strategy</b> just above

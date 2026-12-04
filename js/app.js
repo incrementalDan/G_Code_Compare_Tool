@@ -1076,7 +1076,7 @@ N120 M30`;
   };
   const LAYOUT_HINTS = {
     'divider': 'divider: (----------) starts each toolpath (APW M v8.8.1+, R v2.1+)',
-    'blank-comments': 'old: blank line, (job - tool), (op name)',
+    'blank-comments': 'old (APW M post v5.1 and older): blank line, (job - tool), (op name)',
     'name-first': 'v7.2: blank line, (op name), setup lines, (job - tool), (strategy)',
     'g100-only': 'G100 only: no toolpath name comments found, split at tool calls',
     'sections': 'comments only: no tool calls found, split at long comments'

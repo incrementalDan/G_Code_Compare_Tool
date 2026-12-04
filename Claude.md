@@ -32,6 +32,7 @@ gcode-compare/
 │   ├── info.js         — in-app Info popup: what is / isn't checked
 │   └── hover-help.js   — bottom info panel: meaning/values of G/M/words/#vars + Zappettini wiki links
 ├── posts/              — shop Fusion post processors (reference only, not loaded)
+│   ├── Brother Speedio M multi-tasking - APW_v5.1.cps   (old / blank-comments layout)
 │   ├── Brother Speedio M multi-tasking - APW_v7.2.cps   (v7.2 / name-first layout)
 │   ├── Brother Speedio M multi-tasking - APW_v8_9_1.cps
 │   └── Brother Speedio R - APW_R_v2.cps
@@ -139,7 +140,7 @@ computeSemanticDiff returns leftLayout / rightLayout. app.js shows
   anchorLine = op name line. `labelLines` = job/tool + strategy lines:
   markCommentRoles marks them 'label' (not compared). startLine from the
   shared `expandPreamble` (same walk-back as the old layout).
-- Old layout (layout = 'blank-comments', `segmentLegacy`), used when no valid dividers:
+- Old layout (layout = 'blank-comments', `segmentLegacy`, APW M post v5.1 and older), used when no valid dividers:
 - Pass 1 (primary): blank line followed by 2+ consecutive comment-only lines.
   Comments are [job - tool desc], operation name, [more]: name = 2nd comment.
 - Pass 2: finds G100 tool call lines (with T and X/Y or S or M03/M04)
