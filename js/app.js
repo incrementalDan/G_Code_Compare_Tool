@@ -1071,6 +1071,7 @@ N120 M30`;
     'divider': 'divider',
     'blank-comments': 'old',
     'name-first': 'v7.2',
+    'single-comment': 'stock',
     'g100-only': 'G100 only',
     'sections': 'comments only'
   };
@@ -1078,6 +1079,7 @@ N120 M30`;
     'divider': 'divider: (----------) starts each toolpath (APW M v8.8.1+, R v2.1+)',
     'blank-comments': 'old (APW M post v5.1 and older): blank line, (job - tool), (op name)',
     'name-first': 'v7.2: blank line, (op name), setup lines, (job - tool), (strategy)',
+    'single-comment': 'stock (Speedio M / R650 modified-header posts): blank line, (op name), setup lines, G100. Not yet checked on a real file: check toolpath labels',
     'g100-only': 'G100 only: no toolpath name comments found, split at tool calls',
     'sections': 'comments only: no tool calls found, split at long comments'
   };

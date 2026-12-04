@@ -278,6 +278,34 @@ test('built-in accepts: O1095 old vs v7.2 leaves no clamp comment flagged', () =
   eq(r.ops.filter(o => o.type === 'critical' && /CLAMP/.test(o1095old.L[o.leftIdx] || '')).length, 0);
   eq(r.ops.filter(o => o.type === 'accepted').length, 228);
 });
+// Single-comment layout (stock-style posts, modified header). Made-up file from the post code:
+// blank, (op name), WCS / workplane / M01, G100. Same-tool toolpath: blank, (op name), moves.
+const sc = ['%', 'O1001 (PART)', '(T1 D=0.5 CR=0. - ZMIN=-0.5 - FLAT END MILL)', '(T2 D=0.25 - DRILL)', 'G90 G94 G17 G49 G40 G80',
+  'G20', '', '(FACE1)', 'G54', 'G100 T1 X0. Y0. Z1. S5000 M3', 'G1 Z0. F20.', 'X2.', 'G0 Z1.', '',
+  '(CONTOUR1)', 'S6000 M3', 'G0 X3. Y0.', 'Z1.', 'G1 Z-.25 F30.', 'Y2.', 'G0 Z1.', 'M9', 'M5', 'G91 G28 Z0.', 'G90', '',
+  '(DRILL1)', 'G54', 'M1', 'G100 T2 X1. Y1. Z1. S3000 M3', 'G81 Z-.5 R.1 F10.', 'G80', 'M9', 'M5', 'G91 G28 Z0.', 'M30'];
+test('single-comment layout: same-tool toolpath gets its own split and name', () => {
+  const P = sc.map(DE.parseGCodeLine);
+  const T = DE.segmentIntoToolpaths(sc, P);
+  const t = T.filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name + '|T' + x.toolNumber).join(';'), 'FACE1|T1;CONTOUR1|T1;DRILL1|T2');
+  eq(t[0].layout + '|' + DE.layoutInfo(T, P).unsplit, 'single-comment|0');
+});
+test('single-comment layout: lone comment with no moves after it is not a toolpath', () => {
+  const L = sc.slice(0, 25).concat(['', '(JUST A NOTE)', 'M0']).concat(sc.slice(25));
+  const t = DE.segmentIntoToolpaths(L, L.map(DE.parseGCodeLine)).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name).join(';'), 'FACE1;CONTOUR1;DRILL1');
+});
+test('single-comment file pairs with a v7.2 file of the same job by name + tool', () => {
+  const v72 = ['%', 'O1001', '(T1 - 1/2 EM - HLDR=X)', '(T2 - 1/4 DRILL - HLDR=Y)', 'G90 G94 G17 G49 G40 G80', 'G20', '',
+    '(FACE1)', 'G54', '(JOB G54 - 1/2 EM)', '(FACE)', 'G100 T1 X0. Y0. Z1. S5000 M3', 'G1 Z0. F20.', 'X2.', 'G0 Z1.', '',
+    '(CONTOUR1)', '(JOB G54 - 1/2 EM)', '(CONTOUR2D)', 'S6000 M3', 'G0 X3. Y0.', 'Z1.', 'G1 Z-.25 F30.', 'Y2.', 'G0 Z1.',
+    'M9', 'M5', 'G91 G28 Z0.', 'G90', '', '(DRILL1)', 'G54', '(JOB G54 - 1/4 DRILL)', '(DRILL)', 'M1',
+    'G100 T2 X1. Y1. Z1. S3000 M3', 'G81 Z-.5 R.1 F10.', 'G80', 'M9', 'M5', 'G91 G28 Z0.', 'M30'];
+  const r = diff(sc, v72);
+  eq(r.leftLayout.layout + '|' + r.rightLayout.layout, 'single-comment|name-first');
+  eq(r.tpMatches.filter(m => m.left && m.right && m.left.type === 'toolpath').length, 3);
+});
 test('G54.1 P2 vs P3 is a work offset change',() => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
 
 console.log('Feeds & Speeds');

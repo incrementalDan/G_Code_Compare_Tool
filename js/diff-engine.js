@@ -508,6 +508,9 @@ const DiffEngine = (() => {
    *   blank-comments — older posts: blank, (job - tool), (op name)
    *   name-first     — APW M post v7.2: blank, (op name), setup lines,
    *                    (job - tool), (strategy), G100
+   *   single-comment — stock-style posts (Speedio M / R650 "modified header"):
+   *                    blank, (op name), setup lines, G100. NOT YET CONFIRMED
+   *                    on a real file; only replaces the G100-only fallback.
    * Divider wins when present. Otherwise the layout that starts a toolpath
    * before the most G100 tool calls wins; on a tie the older reading is kept.
    * To add a layout: write a detector that returns toolpath objects (see
@@ -529,6 +532,14 @@ const DiffEngine = (() => {
       const legacyNamed = legacy.some(t => t.layout === 'blank-comments');
       if (covN > 0 && (legacyNamed ? covN > covL : covN >= covL)) {
         return finishToolpaths(nameFirst, lines, parsedLines);
+      }
+    }
+    // Single-comment layout: only in place of the G100-only fallback, and only
+    // when it still starts a toolpath before every tool call.
+    if (legacy.some(t => t.layout === 'g100-only')) {
+      const single = segmentSingleComment(lines, parsedLines, g100Anchors, headerEndLine);
+      if (single && toolCallCoverage(single, g100Anchors).covered >= toolCallCoverage(legacy, g100Anchors).covered) {
+        return finishToolpaths(single, lines, parsedLines);
       }
     }
     return legacy;
@@ -734,6 +745,69 @@ const DiffEngine = (() => {
         g100Line: g100 ? g100.lineIndex : -1,
         // Header comments below the setup lines: not compared (like the name)
         labelLines: f.strategyLine >= 0 ? [f.jobToolLine, f.strategyLine] : [f.jobToolLine],
+        endLine: lines.length - 1
+      });
+    }
+    return toolpaths;
+  }
+
+  /**
+   * Single-comment layout (stock-style Fusion posts, e.g. "Brother Speedio M
+   * Series" / "Brother Speedio" R650 with a modified header):
+   *   (blank)
+   *   (op name)                 <- toolpath header (anchorLine)
+   *   G54 / G68.2 / M01 ...     <- setup, may be absent
+   *   G100 ...                  <- or straight to moves for a same-tool toolpath
+   * A start needs: a blank line, then one comment that is not a tool line,
+   * divider, job/tool or commented-out code, then an XYZ move or G100 before
+   * the next start. Built from the post code, not yet checked on a real file.
+   * Returns null when nothing fits.
+   */
+  function segmentSingleComment(lines, parsedLines, g100Anchors, headerEndLine) {
+    const toolDescs = headerToolDescs(parsedLines, headerEndLine);
+    const g100Lines = new Set(g100Anchors.map(g => g.lineIndex));
+    const cands = [];
+    for (let i = headerEndLine; i < parsedLines.length - 1; i++) {
+      if (!parsedLines[i].isBlank) continue;
+      const p = parsedLines[i + 1];
+      if (!p.isCommentOnly || isDivider(p) || toolCommentNum(p) !== null) continue;
+      if (isJobToolComment(p.comment, toolDescs) || commentedCode(p, null)) continue;
+      cands.push(i);
+    }
+    // Keep a start only if moves follow it before the next start
+    const found = [];
+    for (let k = 0; k < cands.length; k++) {
+      const stop = k + 1 < cands.length ? cands[k + 1] : parsedLines.length;
+      let moves = false;
+      for (let j = cands[k] + 2; j < stop && !moves; j++) {
+        moves = g100Lines.has(j) || isXYZMotion(parsedLines[j]);
+      }
+      if (moves) found.push(cands[k]);
+    }
+    if (found.length === 0) return null;
+
+    const toolpaths = [];
+    let prevToolNumber = null;
+    for (let k = 0; k < found.length; k++) {
+      const blank = found[k], c = blank + 1;
+      const next = k + 1 < found.length ? found[k + 1] : parsedLines.length;
+      const g100 = g100Anchors.find(g => g.lineIndex > c && g.lineIndex < next) || null;
+      const toolNumber = g100 ? g100.toolNumber : prevToolNumber;
+      prevToolNumber = toolNumber;
+      const prevEnd = k > 0 ? found[k - 1] + 2 : headerEndLine;
+      toolpaths.push({
+        id: toolpaths.length,
+        type: 'toolpath',
+        name: parsedLines[c].comment || '',
+        opType: '',
+        jobTool: '',
+        layout: 'single-comment',
+        toolNumber,
+        nNumber: g100 ? g100.nNumber : null,
+        spindleSpeed: g100 ? g100.spindleSpeed : null,
+        startLine: expandPreamble(parsedLines, blank, Math.max(prevEnd, blank - 40)),
+        anchorLine: c,
+        g100Line: g100 ? g100.lineIndex : -1,
         endLine: lines.length - 1
       });
     }

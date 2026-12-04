@@ -33,6 +33,8 @@ gcode-compare/
 │   └── hover-help.js   — bottom info panel: meaning/values of G/M/words/#vars + Zappettini wiki links
 ├── posts/              — shop Fusion post processors (reference only, not loaded)
 │   ├── Brother Speedio M multi-tasking - APW_v5.1.cps   (old / blank-comments layout)
+│   ├── Brother Speedio M multi-tasking - modified header.cps   (stock / single-comment layout)
+│   ├── Brother Speedio R650 - modified header.cps              (stock / single-comment layout)
 │   ├── Brother Speedio M multi-tasking - APW_v7.2.cps   (v7.2 / name-first layout)
 │   ├── Brother Speedio M multi-tasking - APW_v8_9_1.cps
 │   └── Brother Speedio R - APW_R_v2.cps
@@ -140,6 +142,18 @@ computeSemanticDiff returns leftLayout / rightLayout. app.js shows
   anchorLine = op name line. `labelLines` = job/tool + strategy lines:
   markCommentRoles marks them 'label' (not compared). startLine from the
   shared `expandPreamble` (same walk-back as the old layout).
+- Stock layout (`segmentSingleComment`, layout = 'single-comment', status
+  bar "stock"): posts/Brother Speedio M multi-tasking - modified header.cps and
+  posts/Brother Speedio R650 - modified header.cps. blank, (op name), WCS /
+  workplane / M01, G100 (same tool: blank, (op name), moves). No job/tool or
+  strategy comment. A start = blank + one comment (not tool line, divider,
+  job/tool, commented-out code) with an XYZ move or G100 before the next start.
+  Used ONLY in place of the G100-only fallback, and only when it covers as many
+  tool calls. **Not yet confirmed on a real file** (built from post code +
+  made-up test file). To confirm: post a job with two same-tool toolpaths in a
+  row, load it, check status bar "stock", toolpath count = operations in
+  Fusion, names right, no "not split" warning; then add it to Examples/ with a
+  test and drop the "not yet checked" notes (here, info.js, app.js hint).
 - Old layout (layout = 'blank-comments', `segmentLegacy`, APW M post v5.1 and older), used when no valid dividers:
 - Pass 1 (primary): blank line followed by 2+ consecutive comment-only lines.
   Comments are [job - tool desc], operation name, [more]: name = 2nd comment.

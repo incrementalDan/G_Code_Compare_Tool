@@ -76,7 +76,10 @@ const Info = (() => {
           comments are labels: not compared.</li>
       </ul>
       With no divider, the layout that starts a toolpath before the most G100 tool calls wins
-      (old wins a tie). If neither fits: split at G100 lines only, else at long comments.
+      (old wins a tie). If neither fits: <b>stock</b> (Speedio M / R650 modified-header posts):
+      a blank line then the <b>operation name</b> alone, with an XYZ move or G100 before the next
+      one — used only when it still splits every G100 (<i>new: not yet checked on a real file —
+      check toolpath labels</i>). Else split at G100 lines only, else at long comments.
       The status bar <b>Layout</b> shows which was used (left / right).
       If any G100 tool call is not split into its own toolpath, the status bar warns
       <b>tool calls not split</b> — the post layout is not recognised; check toolpath labels.
@@ -342,7 +345,8 @@ const Info = (() => {
     <li><b>G92</b> counts as an offset only with axis words. <code>G92 S.. Q..</code> (spindle clamp in turning) is a normal G-code.</li>
     <li><b>Toolpath detection</b> is tuned for Fusion 360 posts on Brother (G100 tool calls), layouts
       old / v7.2 / divider. Other posts fall back to G100-only or comment-based sections. Check the status bar
-      <b>Layout</b> and that toolpath labels look right.</li>
+      <b>Layout</b> and that toolpath labels look right. The <b>stock</b> layout is built from the post code and not
+      yet checked on a real file.</li>
     <li><b>Very different large toolpaths</b> (thousands of edits) are compared line by line in order.
       Everything still shows, but pairing may be off.</li>
     <li><b>Work offsets G154 Pn</b> are compared as normal G/P words, not as work offsets.</li>
