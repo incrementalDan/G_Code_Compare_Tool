@@ -414,6 +414,10 @@ const DiffEngine = (() => {
         if (isLabelOrMacroOnly(p)) continue; // tool length check block
         break;
       }
+      // Header comments that sit below setup lines (name-first layout)
+      for (const i of tp.labelLines || []) {
+        if (parsedLines[i] && parsedLines[i].isCommentOnly) parsedLines[i].commentRole = 'label';
+      }
     }
   }
 
@@ -496,20 +500,328 @@ const DiffEngine = (() => {
    *
    * Falls back to comment-based segmentation if no comment-pairs found.
    */
+  /**
+   * Split a file into toolpaths. Several post layouts are known; each has its
+   * own detector. Each file is read on its own, so the two files may use
+   * different layouts.
+   *   divider        — APW M post v8.8.1+, R post v2.1+: (----------) starts each toolpath
+   *   blank-comments — older posts: blank, (job - tool), (op name)
+   *   name-first     — APW M post v7.2: blank, (op name), setup lines,
+   *                    (job - tool), (strategy), G100
+   *   single-comment — stock-style posts (Speedio M / R650 "modified header"):
+   *                    blank, (op name), setup lines, G100. NOT YET CONFIRMED
+   *                    on a real file; only replaces the G100-only fallback.
+   * Divider wins when present. Otherwise the layout that starts a toolpath
+   * before the most G100 tool calls wins; on a tie the older reading is kept.
+   * To add a layout: write a detector that returns toolpath objects (see
+   * segmentNameFirst), add it below, and add a real file test.
+   */
   function segmentIntoToolpaths(lines, parsedLines) {
-    // --- Pass 1: Find comment-pair anchors ---
-    // Pattern: blank line followed by 2+ consecutive comment-only lines
-    // Skip pairs that are in the program header (before any G/M code)
+    const g100Anchors = findG100Anchors(parsedLines);
+    const headerEndLine = findHeaderEnd(parsedLines);
 
-    // Find where the header ends (first non-comment, non-blank line)
-    let headerEndLine = 0;
+    // Divider layout is unambiguous: use it when found
+    const byDivider = segmentByDividers(lines, parsedLines, g100Anchors);
+    if (byDivider) return finishToolpaths(byDivider, lines, parsedLines);
+
+    const legacy = segmentLegacy(lines, parsedLines, g100Anchors, headerEndLine);
+    const nameFirst = segmentNameFirst(lines, parsedLines, g100Anchors, headerEndLine);
+    if (nameFirst) {
+      const covL = toolCallCoverage(legacy, g100Anchors).covered;
+      const covN = toolCallCoverage(nameFirst, g100Anchors).covered;
+      const legacyNamed = legacy.some(t => t.layout === 'blank-comments');
+      if (covN > 0 && (legacyNamed ? covN > covL : covN >= covL)) {
+        return finishToolpaths(nameFirst, lines, parsedLines);
+      }
+    }
+    // Single-comment layout: only in place of the G100-only fallback, and only
+    // when it still starts a toolpath before every tool call.
+    if (legacy.some(t => t.layout === 'g100-only')) {
+      const single = segmentSingleComment(lines, parsedLines, g100Anchors, headerEndLine);
+      if (single && toolCallCoverage(single, g100Anchors).covered >= toolCallCoverage(legacy, g100Anchors).covered) {
+        return finishToolpaths(single, lines, parsedLines);
+      }
+    }
+    return legacy;
+  }
+
+  /** First line that is not a comment or blank: the end of the file's top comment block. */
+  function findHeaderEnd(parsedLines) {
     for (let i = 0; i < parsedLines.length; i++) {
       const p = parsedLines[i];
-      if (!p.isBlank && !p.isCommentOnly) {
-        headerEndLine = i;
+      if (!p.isBlank && !p.isCommentOnly) return i;
+    }
+    return 0;
+  }
+
+  /** G100 tool call lines (G100 with T and X/Y, S or M03/M04). */
+  function findG100Anchors(parsedLines) {
+    const g100Anchors = [];
+    for (let i = 0; i < parsedLines.length; i++) {
+      const p = parsedLines[i];
+      if (p.tool === null || !p.gCodes.some(g => codeNum(g) === 100)) continue;
+      const hasXY = p.axes.X !== undefined || p.axes.Y !== undefined;
+      const hasSpin = p.spindle !== null;
+      const hasM03M04 = p.mCodes.some(m => { const n = codeNum(m); return n === 3 || n === 4; });
+      if (hasXY || hasSpin || hasM03M04) {
+        g100Anchors.push({ lineIndex: i, toolNumber: p.tool, nNumber: p.lineNumber, spindleSpeed: p.spindle });
+      }
+    }
+    return g100Anchors;
+  }
+
+  /**
+   * How many G100 tool calls have a toolpath start between them and the
+   * previous tool call. A layout that misses toolpath starts scores low.
+   */
+  function toolCallCoverage(toolpaths, g100Anchors) {
+    const starts = toolpaths.filter(t => t.type === 'toolpath')
+      .map(t => (t.anchorLine >= 0 ? t.anchorLine : t.startLine)).sort((a, b) => a - b);
+    let covered = 0, prev = -1, k = 0;
+    for (const g of g100Anchors) {
+      while (k < starts.length && starts[k] <= prev) k++;
+      if (k < starts.length && starts[k] <= g.lineIndex) covered++;
+      prev = g.lineIndex;
+    }
+    return { covered, total: g100Anchors.length, unsplit: g100Anchors.length - covered };
+  }
+
+  /** Which layout a toolpath list was read with, and how many tool calls it missed. */
+  function layoutInfo(toolpaths, parsedLines) {
+    const tp = toolpaths.find(t => t.type === 'toolpath');
+    const cov = toolCallCoverage(toolpaths, findG100Anchors(parsedLines));
+    return { layout: tp ? (tp.layout || '') : '', unsplit: cov.unsplit, toolCalls: cov.total };
+  }
+
+  // Lines that may sit above a toolpath header and still belong to it
+  const PREAMBLE_CODES = new Set(['G28', 'G53', 'G90', 'G49', 'G69', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G53.1', 'G68.2']);
+  const PREAMBLE_MCODES = new Set(['M5', 'M9', 'M298', 'M442', 'M443', 'M444', 'M445', 'M495', 'M1', 'M141']);
+
+  /**
+   * Walk back from a toolpath's blank line over setup lines (M09 M05 G28 ...),
+   * down to maxBack. Stops at cutting moves. Returns the new start line.
+   */
+  function expandPreamble(parsedLines, blankLine, maxBack) {
+    const CUTTING_GCODES = new Set([1, 2, 3]);
+    let preambleStart = blankLine;
+    for (let i = blankLine - 1; i >= maxBack; i--) {
+      const p = parsedLines[i];
+
+      // Stop at cutting moves (G01/G02/G03 with axis values)
+      if (p.gCodes.length > 0) {
+        const hasCutting = p.gCodes.some(g => {
+          const num = parseFloat(g.replace(/^G/i, ''));
+          return CUTTING_GCODES.has(num);
+        });
+        if (hasCutting && Object.keys(p.axes).length > 0) break;
+      }
+
+      // Bare coordinate lines under modal cutting = cutting content
+      if (p.gCodes.length === 0 && p.mCodes.length === 0 &&
+          Object.keys(p.axes).length > 0 && !p.isCommentOnly && !p.isBlank) {
+        break;
+      }
+
+      // Accept preamble-type lines
+      const isPreambleG = p.gCodes.some(g => PREAMBLE_CODES.has(normCode(g)));
+      const isPreambleM = p.mCodes.some(m => PREAMBLE_MCODES.has(normCode(m)));
+      const isRapid = p.gCodes.some(g => parseFloat(g.replace(/^G/i, '')) === 0);
+
+      if (p.isBlank || p.isCommentOnly || isPreambleG || isPreambleM || isRapid ||
+          (p.gCodes.length === 0 && p.mCodes.length === 0 && Object.keys(p.axes).length === 0 && !p.isBlank)) {
+        preambleStart = i;
+      } else {
         break;
       }
     }
+    return preambleStart;
+  }
+
+  // ---------- Comment kinds used to read toolpath headers ----------
+
+  const headerText = s => (s || '').toUpperCase().replace(/\s+/g, ' ').trim();
+
+  /** Tool descriptions from the header tool list: "(T14 - 0.75 ROUGH EM - HLDR=...)" -> "0.75 ROUGH EM". */
+  function headerToolDescs(parsedLines, headerEndLine) {
+    const descs = [];
+    for (let i = 0; i < headerEndLine; i++) {
+      const p = parsedLines[i];
+      if (!p.isCommentOnly) continue;
+      const m = (p.comment || '').trim().match(/^T\d+\s*-\s*(.*?)(\s+-\s+|$)/i);
+      if (m && m[1].trim().length >= 3) descs.push(headerText(m[1]));
+    }
+    return descs;
+  }
+
+  /**
+   * A "(job - tool description)" comment, e.g. "(A SIDE  G55 - 0.75 ROUGH EM)".
+   * Found by: ends with " - " + a tool description from the header tool list,
+   * or a work offset (G54-G59) before the " - ".
+   */
+  function isJobToolComment(text, toolDescs) {
+    const t = headerText(text);
+    if (!/\s-\s/.test(t)) return false;
+    if (/\bG5[4-9](\.1)?\b.*\s-\s/.test(t)) return true;
+    return toolDescs.some(d => t.endsWith(' - ' + d));
+  }
+
+  /** XYZ motion: ends the search for a toolpath's header comments. */
+  function isXYZMotion(p) {
+    if (p.axes.X === undefined && p.axes.Y === undefined && p.axes.Z === undefined) return false;
+    if (p.gCodes.length === 0) return true; // bare move under a modal motion code
+    return p.gCodes.some(g => { const n = codeNum(g); return (n >= 0 && n <= 3) || (n >= 73 && n <= 89); });
+  }
+
+  /**
+   * Name-first layout (APW M post v7.2):
+   *   (blank)
+   *   (op name)                  <- toolpath header (anchorLine)
+   *   G55 / M442 / G00 A0. C0. / G68.2 ... / M443   <- setup, may be absent
+   *   (job - tool description)   <- label
+   *   (strategy, e.g. CONTOUR2D) <- label
+   *   M01 / G100 ...             <- or straight to moves for a same-tool toolpath
+   * A start is only accepted when a job/tool comment follows before any XYZ
+   * move, G100 or blank line. Returns null when the file does not use this layout.
+   */
+  function segmentNameFirst(lines, parsedLines, g100Anchors, headerEndLine) {
+    const toolDescs = headerToolDescs(parsedLines, headerEndLine);
+    const g100Lines = new Set(g100Anchors.map(g => g.lineIndex));
+    const found = [];
+
+    for (let i = headerEndLine; i < parsedLines.length - 1; i++) {
+      if (!parsedLines[i].isBlank) continue;
+      const c = i + 1;
+      const p = parsedLines[c];
+      if (!p.isCommentOnly || isDivider(p) || isJobToolComment(p.comment, toolDescs)) continue;
+
+      let jt = -1;
+      for (let j = c + 1; j < Math.min(parsedLines.length, c + 40); j++) {
+        const q = parsedLines[j];
+        if (q.isBlank || g100Lines.has(j)) break;
+        if (q.isCommentOnly) {
+          if (isJobToolComment(q.comment, toolDescs)) { jt = j; break; }
+          continue;
+        }
+        if (isXYZMotion(q)) break;
+      }
+      if (jt < 0) continue;
+
+      const s = jt + 1;
+      const hasStrategy = s < parsedLines.length && parsedLines[s].isCommentOnly &&
+        !isDivider(parsedLines[s]) && !isJobToolComment(parsedLines[s].comment, toolDescs);
+      found.push({
+        blankLine: i, anchorLine: c, name: p.comment || '',
+        jobToolLine: jt, jobTool: parsedLines[jt].comment || '',
+        strategyLine: hasStrategy ? s : -1, opType: hasStrategy ? (parsedLines[s].comment || '') : ''
+      });
+      i = hasStrategy ? s : jt;
+    }
+    if (found.length === 0) return null;
+
+    const toolpaths = [];
+    let prevToolNumber = null;
+    for (let k = 0; k < found.length; k++) {
+      const f = found[k];
+      const next = k + 1 < found.length ? found[k + 1].anchorLine : parsedLines.length;
+      const g100 = g100Anchors.find(g => g.lineIndex > f.anchorLine && g.lineIndex < next) || null;
+      const toolNumber = g100 ? g100.toolNumber : prevToolNumber;
+      prevToolNumber = toolNumber;
+
+      const prevEnd = k > 0 ? Math.max(found[k - 1].jobToolLine, found[k - 1].strategyLine) + 1 : headerEndLine;
+      const startLine = expandPreamble(parsedLines, f.blankLine, Math.max(prevEnd, f.blankLine - 40));
+
+      toolpaths.push({
+        id: toolpaths.length,
+        type: 'toolpath',
+        name: f.name,
+        opType: f.opType,
+        jobTool: f.jobTool,
+        layout: 'name-first',
+        toolNumber,
+        nNumber: g100 ? g100.nNumber : null,
+        spindleSpeed: g100 ? g100.spindleSpeed : null,
+        startLine,
+        anchorLine: f.anchorLine,
+        g100Line: g100 ? g100.lineIndex : -1,
+        // Header comments below the setup lines: not compared (like the name)
+        labelLines: f.strategyLine >= 0 ? [f.jobToolLine, f.strategyLine] : [f.jobToolLine],
+        endLine: lines.length - 1
+      });
+    }
+    return toolpaths;
+  }
+
+  /**
+   * Single-comment layout (stock-style Fusion posts, e.g. "Brother Speedio M
+   * Series" / "Brother Speedio" R650 with a modified header):
+   *   (blank)
+   *   (op name)                 <- toolpath header (anchorLine)
+   *   G54 / G68.2 / M01 ...     <- setup, may be absent
+   *   G100 ...                  <- or straight to moves for a same-tool toolpath
+   * A start needs: a blank line, then one comment that is not a tool line,
+   * divider, job/tool or commented-out code, then an XYZ move or G100 before
+   * the next start. Built from the post code, not yet checked on a real file.
+   * Returns null when nothing fits.
+   */
+  function segmentSingleComment(lines, parsedLines, g100Anchors, headerEndLine) {
+    const toolDescs = headerToolDescs(parsedLines, headerEndLine);
+    const g100Lines = new Set(g100Anchors.map(g => g.lineIndex));
+    const cands = [];
+    for (let i = headerEndLine; i < parsedLines.length - 1; i++) {
+      if (!parsedLines[i].isBlank) continue;
+      const p = parsedLines[i + 1];
+      if (!p.isCommentOnly || isDivider(p) || toolCommentNum(p) !== null) continue;
+      if (isJobToolComment(p.comment, toolDescs) || commentedCode(p, null)) continue;
+      cands.push(i);
+    }
+    // Keep a start only if moves follow it before the next start
+    const found = [];
+    for (let k = 0; k < cands.length; k++) {
+      const stop = k + 1 < cands.length ? cands[k + 1] : parsedLines.length;
+      let moves = false;
+      for (let j = cands[k] + 2; j < stop && !moves; j++) {
+        moves = g100Lines.has(j) || isXYZMotion(parsedLines[j]);
+      }
+      if (moves) found.push(cands[k]);
+    }
+    if (found.length === 0) return null;
+
+    const toolpaths = [];
+    let prevToolNumber = null;
+    for (let k = 0; k < found.length; k++) {
+      const blank = found[k], c = blank + 1;
+      const next = k + 1 < found.length ? found[k + 1] : parsedLines.length;
+      const g100 = g100Anchors.find(g => g.lineIndex > c && g.lineIndex < next) || null;
+      const toolNumber = g100 ? g100.toolNumber : prevToolNumber;
+      prevToolNumber = toolNumber;
+      const prevEnd = k > 0 ? found[k - 1] + 2 : headerEndLine;
+      toolpaths.push({
+        id: toolpaths.length,
+        type: 'toolpath',
+        name: parsedLines[c].comment || '',
+        opType: '',
+        jobTool: '',
+        layout: 'single-comment',
+        toolNumber,
+        nNumber: g100 ? g100.nNumber : null,
+        spindleSpeed: g100 ? g100.spindleSpeed : null,
+        startLine: expandPreamble(parsedLines, blank, Math.max(prevEnd, blank - 40)),
+        anchorLine: c,
+        g100Line: g100 ? g100.lineIndex : -1,
+        endLine: lines.length - 1
+      });
+    }
+    return toolpaths;
+  }
+
+  /**
+   * Older layouts (no divider): blank + 2 comments, else G100 only, else
+   * comment sections. Same reading as before the name-first layout was added.
+   */
+  function segmentLegacy(lines, parsedLines, g100Anchors, headerEndLine) {
+    // --- Pass 1: Find comment-pair anchors ---
+    // Pattern: blank line followed by 2+ consecutive comment-only lines
+    // Skip pairs that are in the program header (before any G/M code)
 
     const commentAnchors = [];
     for (let i = headerEndLine; i < parsedLines.length - 1; i++) {
@@ -542,38 +854,6 @@ const DiffEngine = (() => {
       i = nextIdx + comments.length - 1;
     }
 
-    // --- Pass 2: Find G100 anchors (tool changes) ---
-    const g100Anchors = [];
-    for (let i = 0; i < parsedLines.length; i++) {
-      const p = parsedLines[i];
-      if (p.tool !== null) {
-        const hasG100 = p.gCodes.some(g => {
-          const num = parseFloat(g.replace(/^G/i, ''));
-          return num === 100;
-        });
-        if (hasG100) {
-          const hasXY = p.axes.X !== undefined || p.axes.Y !== undefined;
-          const hasSpin = p.spindle !== null;
-          const hasM03M04 = p.mCodes.some(m => {
-            const num = parseFloat(m.replace(/^M/i, ''));
-            return num === 3 || num === 4;
-          });
-          if (hasXY || hasSpin || hasM03M04) {
-            g100Anchors.push({
-              lineIndex: i,
-              toolNumber: p.tool,
-              nNumber: p.lineNumber,
-              spindleSpeed: p.spindle
-            });
-          }
-        }
-      }
-    }
-
-    // --- New layout (APW posts v8.8.1+ / R v2.1+): divider comment starts each toolpath ---
-    const byDivider = segmentByDividers(lines, parsedLines, g100Anchors);
-    if (byDivider) return finishToolpaths(byDivider, lines, parsedLines);
-
     // --- No comment-pair anchors found — fall back ---
     if (commentAnchors.length === 0) {
       // If we have G100 anchors but no comment-pairs, use G100-only detection
@@ -587,6 +867,7 @@ const DiffEngine = (() => {
         type: 'toolpath',
         name: s.headerText || '',
         opType: '',
+        layout: 'sections',
         toolNumber: null,
         nNumber: null,
         spindleSpeed: null,
@@ -614,10 +895,6 @@ const DiffEngine = (() => {
     }
 
     // --- Pass 4: Build toolpath objects ---
-    const PREAMBLE_CODES = new Set(['G28', 'G53', 'G90', 'G49', 'G69', 'G54', 'G55', 'G56', 'G57', 'G58', 'G59', 'G53.1', 'G68.2']);
-    const PREAMBLE_MCODES = new Set(['M5', 'M9', 'M298', 'M442', 'M443', 'M444', 'M445', 'M495', 'M1', 'M141']);
-    const CUTTING_GCODES = new Set([1, 2, 3]);
-
     const toolpaths = [];
     let prevToolNumber = null;
 
@@ -626,44 +903,9 @@ const DiffEngine = (() => {
       const g100 = commentG100Map.get(c) || null;
 
       // Expand backward from the blank line before the comment pair
-      let preambleStart = ca.blankLine;
       const prevEnd = c > 0 ? commentAnchors[c - 1].commentEnd + 1 : headerEndLine;
       const maxBack = Math.max(prevEnd, ca.blankLine - 40);
-
-      for (let i = ca.blankLine - 1; i >= maxBack; i--) {
-        const p = parsedLines[i];
-
-        // Stop at cutting moves (G01/G02/G03 with axis values)
-        if (p.gCodes.length > 0) {
-          const hasCutting = p.gCodes.some(g => {
-            const num = parseFloat(g.replace(/^G/i, ''));
-            return CUTTING_GCODES.has(num);
-          });
-          if (hasCutting && Object.keys(p.axes).length > 0) break;
-        }
-
-        // Bare coordinate lines under modal cutting = cutting content
-        if (p.gCodes.length === 0 && p.mCodes.length === 0 &&
-            Object.keys(p.axes).length > 0 && !p.isCommentOnly && !p.isBlank) {
-          break;
-        }
-
-        // Accept preamble-type lines
-        const isPreambleG = p.gCodes.some(g => {
-          return PREAMBLE_CODES.has(normCode(g));
-        });
-        const isPreambleM = p.mCodes.some(m => {
-          return PREAMBLE_MCODES.has(normCode(m));
-        });
-        const isRapid = p.gCodes.some(g => parseFloat(g.replace(/^G/i, '')) === 0);
-
-        if (p.isBlank || p.isCommentOnly || isPreambleG || isPreambleM || isRapid ||
-            (p.gCodes.length === 0 && p.mCodes.length === 0 && Object.keys(p.axes).length === 0 && !p.isBlank)) {
-          preambleStart = i;
-        } else {
-          break;
-        }
-      }
+      const preambleStart = expandPreamble(parsedLines, ca.blankLine, maxBack);
 
       // Extract metadata
       // Old layout: (job - tool description) (operation name) [more comments]
@@ -911,7 +1153,7 @@ const DiffEngine = (() => {
       }
 
       toolpaths.push({
-        id: toolpaths.length, type: 'toolpath', name, opType,
+        id: toolpaths.length, type: 'toolpath', name, opType, layout: 'g100-only',
         toolNumber: anchor.toolNumber, nNumber: anchor.nNumber,
         spindleSpeed: anchor.spindleSpeed, startLine: preambleStart,
         anchorLine: anchor.lineIndex, endLine: lines.length - 1
@@ -1233,9 +1475,12 @@ const DiffEngine = (() => {
     // G54.1 Pn: the P word picks the work offset. On G10/G52/G92 lines, P/L/R are offset data.
     const extWO = parsedA.gCodes.some(g => codeNum(g) === 54.1) || parsedB.gCodes.some(g => codeNum(g) === 54.1);
     // R on an arc (G2/G3 both sides) is geometry, graded by tolerance like I/J/K.
-    // R in a canned cycle is the retract plane and stays critical.
+    // R in a canned cycle (G73-G89 both sides) is the retract plane height,
+    // graded by tolerance like Z. R written on one side only stays critical.
     const ARC = new Set(['G2', 'G3']);
     const arcBoth = ARC.has(normCode(motionA || '')) && ARC.has(normCode(motionB || ''));
+    const isCycle = m => { const n = codeNum(m || ''); return n >= 73 && n <= 89 && n !== 80; };
+    const cycleBoth = isCycle(motionA) && isCycle(motionB);
 
     // --- Params (R, P, Q, L) and unrecognized words (U, V, W, E ...) ---
     for (const ttype of ['param', 'other']) {
@@ -1252,9 +1497,10 @@ const DiffEngine = (() => {
         if (va === undefined || vb === undefined || Math.abs(va - vb) > FP_EPS) {
           const wo = (extWO && k === 'P') || (offsetLine && ttype === 'param');
           const arcR = !wo && arcBoth && ttype === 'param' && k === 'R' && va !== undefined && vb !== undefined;
+          const cycleR = !wo && cycleBoth && ttype === 'param' && k === 'R' && va !== undefined && vb !== undefined;
           tokenDiffs.push({ field: wo ? 'workOffset' : ttype + '-' + k,
-            severity: wo ? 'workoffset' : (arcR ? 'coordinate' : 'critical'),
-            leftVal: va, rightVal: vb, delta: arcR ? Math.abs(va - vb) : undefined,
+            severity: wo ? 'workoffset' : (arcR || cycleR ? 'coordinate' : 'critical'),
+            leftVal: va, rightVal: vb, delta: arcR || cycleR ? Math.abs(va - vb) : undefined,
             leftTokens: tA.filter(t => t.param === k),
             rightTokens: tB.filter(t => t.param === k) });
         }
@@ -1390,6 +1636,23 @@ const DiffEngine = (() => {
     const R = (d.rightTokens || []).map(acceptWord);
     if (!L.length && !R.length) return null;
     return d.field + '|' + L.join(' ') + '>' + R.join(' ');
+  }
+
+  /**
+   * Built-in accepts: known post differences that are not worth flagging.
+   * APW M post v7.2 drops the comments on the A/C clamp lines
+   * ("M442 (UNCLAMP A-AXIS)" -> "M442"). Only that comment, added or removed,
+   * is accepted; the M-code is still compared. Returns acceptKey -> label.
+   */
+  const BUILT_IN_ACCEPT_COMMENTS = ['UNCLAMP A-AXIS', 'UNCLAMP C-AXIS', 'CLAMP A-AXIS', 'CLAMP C-AXIS'];
+  function builtInAccepts() {
+    const m = new Map();
+    for (const c of BUILT_IN_ACCEPT_COMMENTS) {
+      const w = ('(' + c + ')').replace(/\s+/g, '').toUpperCase();
+      m.set('comment|' + w + '>', '(' + c + ') \u2192 (none)');
+      m.set('comment|>' + w, '(none) \u2192 (' + c + ')');
+    }
+    return m;
   }
 
   /** Readable label for an accept rule, as written in the files: "G54 -> G56". */
@@ -2107,7 +2370,11 @@ const DiffEngine = (() => {
       if (op.type === 'critical' || op.type === 'workoffset') op.alwaysShow = true;
     }
 
-    return { ops: allOps, leftToolpaths, rightToolpaths, tpMatches, leftParsed, rightParsed };
+    return {
+      ops: allOps, leftToolpaths, rightToolpaths, tpMatches, leftParsed, rightParsed,
+      leftLayout: layoutInfo(leftToolpaths, leftParsed),
+      rightLayout: layoutInfo(rightToolpaths, rightParsed)
+    };
   }
 
   /** Word letters used on a line, e.g. "G1 X1. F10." -> {G, X, F}. */
@@ -2512,12 +2779,14 @@ const DiffEngine = (() => {
     noDecimalWords,
     segmentIntoSections,
     segmentIntoToolpaths,
+    layoutInfo,
     trackModalState,
     trackContext,
     commentRole,
     computeSemanticDiff,
     acceptKey,
     acceptLabel,
+    builtInAccepts,
     alignRows,
     summarizeChanges,
     countStats

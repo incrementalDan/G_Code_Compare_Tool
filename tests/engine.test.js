@@ -205,7 +205,119 @@ test('old-layout file matches new-layout file by op name + tool', () => {
   const r = diff(oldL, newL);
   eq(r.tpMatches.filter(m => m.left && m.right && m.left.type === 'toolpath').length, 1);
 });
-test('G54.1 P2 vs P3 is a work offset change', () => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
+// v7.2 (name-first) layout: (op name) on its own, then setup lines, then (job - tool) (strategy)
+const o1095old = loadFile('O1095_old_post.NC');
+const o1095v72 = loadFile('O1095_v7.2_post.NC');
+test('old layout still read as before: O1095 old post', () => {
+  const t = tpOnly(o1095old);
+  eq(t.length + '|' + t[0].layout + '|' + t[0].name + '|T' + t[0].toolNumber, '84|blank-comments|ROUGH 1ST|T14');
+});
+test('v7.2 layout: 84 toolpaths in O1095 v7.2 post', () => {
+  const t = tpOnly(o1095v72);
+  eq(t.length + '|' + t[0].layout, '84|name-first');
+});
+test('v7.2 layout: name, strategy, tool, job/tool', () => {
+  const t = tpOnly(o1095v72);
+  eq(t[0].name + '|' + t[0].opType + '|T' + t[0].toolNumber, 'ROUGH 1ST|ADAPTIVE|T14');
+  eq(t[1].name + '|' + t[1].jobTool, 'FINISH OUTER MOST SIDES|A SIDE  G55 - 0.75 EM 3FL 2.5LOC AL');
+  eq(t[5].name + '|T' + t[5].toolNumber + '|' + t[5].g100Line, 'SPOT DRILL OUT BIGGERSIDE HOLES|T5|-1'); // same tool, no G100
+});
+test('v7.2 layout: same names and tools as the old post, in order', () => {
+  const a = tpOnly(o1095old).map(t => t.name + '|T' + t.toolNumber).join(';');
+  const b = tpOnly(o1095v72).map(t => t.name + '|T' + t.toolNumber).join(';');
+  eq(b, a);
+});
+test('v7.2 layout: every tool call split, layout reported', () => {
+  const i = DE.layoutInfo(o1095v72.T, o1095v72.P);
+  eq(i.layout + '|' + i.unsplit + '|' + i.toolCalls, 'name-first|0|39');
+});
+test('old post vs v7.2 post: every toolpath pairs up, moved header comments not flagged', () => {
+  const r = diff(o1095old.L, o1095v72.L);
+  eq(r.tpMatches.filter(m => !m.left || !m.right).length, 0);
+  const flagged = r.ops.filter(o => o.type !== 'equal' && o.type !== 'ignored' && o.type !== 'tolerance');
+  const labelHits = flagged.filter(o => {
+    const t = (o.leftIdx >= 0 ? o1095old.L[o.leftIdx] : '') + (o.rightIdx >= 0 ? o1095v72.L[o.rightIdx] : '');
+    return /^\((A SIDE|ADAPTIVE|CONTOUR2D|DRILL|FACE)/.test(t.trim());
+  });
+  eq(labelHits.length, 0);
+});
+const nf = ['%', 'O1', '(T1 - 1/2 EM - HLDR=X)', '(T2 - 1/4 DRILL - HLDR=Y)', 'G90', '',
+  '(POCKET A)', 'G55', 'M442', 'G00 A0. C0.', '(JOB G55 - 1/2 EM)', '(POCKET2D)', 'M01',
+  'N10 G100 T1 X0. Y0. Z1. S1000 M3', 'G1 Z-.1 F10.', 'G0 Z1.', '',
+  '(DRILL B)', 'G55', '(JOB G55 - 1/4 DRILL)', '(DRILL)', 'N20 G100 T2 X1. Y1. Z1. S2000 M3', 'G81 Z-.5 R.1 F5.', 'G80', 'M30'];
+test('v7.2 layout: small file, two toolpaths', () => {
+  const P = nf.map(DE.parseGCodeLine);
+  const t = DE.segmentIntoToolpaths(nf, P).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name + '|' + x.opType + '|T' + x.toolNumber).join(';'), 'POCKET A|POCKET2D|T1;DRILL B|DRILL|T2');
+});
+test('v7.2 layout: lone comment with no (job - tool) after it does not start a toolpath', () => {
+  const L = nf.slice(0, 15).concat(['', '(JUST A NOTE)', 'G1 X2.', 'G0 Z1.']).concat(nf.slice(16));
+  const P = L.map(DE.parseGCodeLine);
+  const t = DE.segmentIntoToolpaths(L, P).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name).join(';'), 'POCKET A;DRILL B');
+});
+test('unrecognized layout: tool calls not split are counted', () => {
+  const L = ['%', 'O1', 'G90', '', '(JOB - 1/2 EM)', '(POCKET A)', 'N10 G100 T1 X0. Y0. Z1. S1000 M3', 'G1 Z-.1 F10.',
+    'G0 Z1.', 'N20 G100 T2 X1. Y1. Z1. S2000 M3', 'G1 Z-.5 F5.', 'M30'];
+  const P = L.map(DE.parseGCodeLine);
+  eq(DE.layoutInfo(DE.segmentIntoToolpaths(L, P), P).unsplit, 1);
+});
+test('built-in accepts: clamp-line comment dropped (v7.2) is accepted, M-code still compared', () => {
+  const acc = new Set(DE.builtInAccepts().keys());
+  const run = (a, b) => DE.computeSemanticDiff(a, b, {
+    rules: DEFAULT_RULES, minorThreshold: 0.001, majorThreshold: 0.01, accepts: acc }).ops.map(o => o.type).join(',');
+  eq(run(['M442 (UNCLAMP A-AXIS)', 'M445 (CLAMP C-AXIS)'], ['M442', 'M445']), 'accepted,accepted');
+  eq(run(['M442'], ['M442 (UNCLAMP A-AXIS)']), 'accepted');
+  eq(run(['M442 (UNCLAMP A-AXIS)'], ['M443']), 'critical');
+  eq(run(['M442 (UNCLAMP A-AXIS)'], ['M442 (UNCLAMP B-AXIS)']), 'critical');
+  eq(run(['M00 (CHECK PART)'], ['M00']), 'critical');
+});
+test('built-in accepts: O1095 old vs v7.2 leaves no clamp comment flagged', () => {
+  const r = DE.computeSemanticDiff(o1095old.L, o1095v72.L, {
+    rules: DEFAULT_RULES, minorThreshold: 0.001, majorThreshold: 0.01, accepts: new Set(DE.builtInAccepts().keys()) });
+  eq(r.ops.filter(o => o.type === 'critical' && /CLAMP/.test(o1095old.L[o.leftIdx] || '')).length, 0);
+  eq(r.ops.filter(o => o.type === 'accepted').length, 228);
+});
+// Single-comment layout (stock-style posts, modified header). Made-up file from the post code:
+// blank, (op name), WCS / workplane / M01, G100. Same-tool toolpath: blank, (op name), moves.
+const sc = ['%', 'O1001 (PART)', '(T1 D=0.5 CR=0. - ZMIN=-0.5 - FLAT END MILL)', '(T2 D=0.25 - DRILL)', 'G90 G94 G17 G49 G40 G80',
+  'G20', '', '(FACE1)', 'G54', 'G100 T1 X0. Y0. Z1. S5000 M3', 'G1 Z0. F20.', 'X2.', 'G0 Z1.', '',
+  '(CONTOUR1)', 'S6000 M3', 'G0 X3. Y0.', 'Z1.', 'G1 Z-.25 F30.', 'Y2.', 'G0 Z1.', 'M9', 'M5', 'G91 G28 Z0.', 'G90', '',
+  '(DRILL1)', 'G54', 'M1', 'G100 T2 X1. Y1. Z1. S3000 M3', 'G81 Z-.5 R.1 F10.', 'G80', 'M9', 'M5', 'G91 G28 Z0.', 'M30'];
+test('single-comment layout: same-tool toolpath gets its own split and name', () => {
+  const P = sc.map(DE.parseGCodeLine);
+  const T = DE.segmentIntoToolpaths(sc, P);
+  const t = T.filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name + '|T' + x.toolNumber).join(';'), 'FACE1|T1;CONTOUR1|T1;DRILL1|T2');
+  eq(t[0].layout + '|' + DE.layoutInfo(T, P).unsplit, 'single-comment|0');
+});
+test('single-comment layout: lone comment with no moves after it is not a toolpath', () => {
+  const L = sc.slice(0, 25).concat(['', '(JUST A NOTE)', 'M0']).concat(sc.slice(25));
+  const t = DE.segmentIntoToolpaths(L, L.map(DE.parseGCodeLine)).filter(x => x.type === 'toolpath');
+  eq(t.map(x => x.name).join(';'), 'FACE1;CONTOUR1;DRILL1');
+});
+test('single-comment file pairs with a v7.2 file of the same job by name + tool', () => {
+  const v72 = ['%', 'O1001', '(T1 - 1/2 EM - HLDR=X)', '(T2 - 1/4 DRILL - HLDR=Y)', 'G90 G94 G17 G49 G40 G80', 'G20', '',
+    '(FACE1)', 'G54', '(JOB G54 - 1/2 EM)', '(FACE)', 'G100 T1 X0. Y0. Z1. S5000 M3', 'G1 Z0. F20.', 'X2.', 'G0 Z1.', '',
+    '(CONTOUR1)', '(JOB G54 - 1/2 EM)', '(CONTOUR2D)', 'S6000 M3', 'G0 X3. Y0.', 'Z1.', 'G1 Z-.25 F30.', 'Y2.', 'G0 Z1.',
+    'M9', 'M5', 'G91 G28 Z0.', 'G90', '', '(DRILL1)', 'G54', '(JOB G54 - 1/4 DRILL)', '(DRILL)', 'M1',
+    'G100 T2 X1. Y1. Z1. S3000 M3', 'G81 Z-.5 R.1 F10.', 'G80', 'M9', 'M5', 'G91 G28 Z0.', 'M30'];
+  const r = diff(sc, v72);
+  eq(r.leftLayout.layout + '|' + r.rightLayout.layout, 'single-comment|name-first');
+  eq(r.tpMatches.filter(m => m.left && m.right && m.left.type === 'toolpath').length, 3);
+});
+test('canned cycle R graded by tolerance like X/Y/Z', () => {
+  eq(types(['G83 X1. Y1. Z-.75 R1.0358 Q.2 F20.'], ['G83 X1. Y1. Z-.75 R1.0359 Q.2 F20.']), 'tolerance');
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 R.105 F10.']), 'minor');
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 R.2 F10.']), 'bigmove');
+});
+test('canned cycle R missing, Q / P change, and G68 R stay critical', () => {
+  eq(types(['G81 X1. Z-.5 R.1 F10.'], ['G81 X1. Z-.5 F10.']), 'critical');
+  eq(types(['G83 X1. Z-.5 R.1 Q.2 F10.'], ['G83 X1. Z-.5 R.1 Q.2001 F10.']), 'critical');
+  eq(types(['G82 X1. Z-.5 R.1 P500 F10.'], ['G82 X1. Z-.5 R.1 P501 F10.']), 'critical');
+  eq(types(['G68 X0. Y0. R45.'], ['G68 X0. Y0. R45.0001']), 'critical');
+});
+test('G54.1 P2 vs P3 is a work offset change',() => eq(types(['G54.1 P2'], ['G54.1 P3']), 'workoffset'));
 
 console.log('Feeds & Speeds');
 const feeds1268 = FD.analyzeFile(o1268.P, o1268.T);
@@ -295,8 +407,8 @@ test('arc R small change graded by tolerance', () =>
   eq(opAt(['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5'], ['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5004'], 1), 'tolerance'));
 test('arc R big change is a big move', () =>
   eq(opAt(['G1 X0. Y0. F10.', 'G2 X1. Y1. R.5'], ['G1 X0. Y0. F10.', 'G2 X1. Y1. R.6'], 1), 'bigmove'));
-test('canned cycle R change stays critical', () =>
-  eq(opAt(['G81 Z-1. R.1 F10.'], ['G81 Z-1. R.1004 F10.'], 0), 'critical'));
+test('canned cycle R change graded by tolerance (was critical)', () =>
+  eq(opAt(['G81 Z-1. R.1 F10.'], ['G81 Z-1. R.1004 F10.'], 0), 'tolerance'));
 test('macro number format: #100=5. equals #100=5.0', () => eq(opAt(['#100=5.'], ['#100=5.0'], 0), 'equal'));
 test('macro value change still critical', () => eq(opAt(['#100=5.'], ['#100=6.'], 0), 'critical'));
 test('redundant Z (same as active) is minor', () =>

@@ -57,7 +57,10 @@ const App = (() => {
   let assumptions = { left: new Map(), right: new Map() };
   // Accepted changes: acceptKey -> label ("G54 -> G56"). Whole file, exact match,
   // not saved between sessions. showAccepted shows them in their old colors.
-  let accepts = new Map();
+  // Built-in accepts (known post differences, e.g. clamp-line comments) start on;
+  // New / Swap turn them back on, Clear all turns them off too.
+  const BUILT_IN_ACCEPTS = DiffEngine.builtInAccepts();
+  let accepts = new Map(BUILT_IN_ACCEPTS);
   let showAccepted = false;
 
   // === Example data ===
@@ -479,6 +482,7 @@ N120 M30`;
     if (!leftText && !rightText) {
       currentDiff = [];
       lastDiffResult = null;
+      updateAcceptBanner();
       clearDecorations();
       applyAnnotations();
       if (typeof HoverHelp !== 'undefined') HoverHelp.refresh();
@@ -509,6 +513,7 @@ N120 M30`;
     });
     currentDiff = diffResult.ops;
     lastDiffResult = diffResult;
+    updateAcceptBanner(); // built-in accepts show only when they match these files
     const prevToolpaths = currentToolpaths;
     currentToolpaths = { left: diffResult.leftToolpaths, right: diffResult.rightToolpaths };
     currentTpMatches = diffResult.tpMatches || [];
@@ -608,9 +613,10 @@ N120 M30`;
     updateAcceptBanner();
   }
 
-  function clearAccepts(rerun) {
+  /** keepBuiltIn: New / Swap keep the built-in accepts; Clear all removes them too. */
+  function clearAccepts(rerun, keepBuiltIn = true) {
     const had = accepts.size > 0;
-    accepts = new Map();
+    accepts = keepBuiltIn ? new Map(BUILT_IN_ACCEPTS) : new Map();
     showAccepted = false;
     updateAcceptBanner();
     if (had && rerun) runDiff();
@@ -636,11 +642,15 @@ N120 M30`;
   function updateAcceptBanner() {
     const el = document.getElementById('accept-banner');
     if (!el) return;
-    if (!accepts.size) { el.hidden = true; el.innerHTML = ''; return; }
     const counts = acceptCounts();
-    const items = [...accepts].map(([key, label]) =>
-      `<button data-key="${escAttr(key)}" title="Stop accepting this change">` +
-      `${escHtml(label)} (${counts.get(key) || 0}) \u2715</button>`);
+    // Built-in accepts are listed only when they matched something in these files
+    const shown = [...accepts].filter(([key]) => !BUILT_IN_ACCEPTS.has(key) || counts.get(key));
+    if (!shown.length) { el.hidden = true; el.innerHTML = ''; return; }
+    const items = shown.map(([key, label]) => {
+      const auto = BUILT_IN_ACCEPTS.has(key);
+      return `<button data-key="${escAttr(key)}" title="${auto ? 'Accepted automatically (known post difference). ' : ''}Stop accepting this change">` +
+        `${auto ? 'auto: ' : ''}${escHtml(label)} (${counts.get(key) || 0}) \u2715</button>`;
+    });
     el.hidden = false;
     el.innerHTML = `<span title="Exact old \u2192 new changes you accepted. Whole file. Not saved.">Accepted:</span>${items.join('')}` +
       `<button data-show="1" title="Show accepted changes in their normal colors">${showAccepted ? 'Hide' : 'Show'}</button>` +
@@ -718,7 +728,7 @@ N120 M30`;
     if (acc) acc.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.dataset.clearAll) { clearAccepts(true); return; }
+      if (b.dataset.clearAll) { clearAccepts(true, false); return; }
       if (b.dataset.show) { showAccepted = !showAccepted; applyDecorations(); updateAcceptBanner(); return; }
       if (b.dataset.key) toggleAccept(b.dataset.key);
     });
@@ -1039,17 +1049,52 @@ N120 M30`;
 
     updateSettingsIndicator();
     updateDecimalIndicator(leftLines, rightLines);
+    updateLayoutIndicator(leftLines, rightLines);
 
     // Warnings: line count, toolpath order
     const center = document.getElementById('status-center');
     const warn = [];
+    const unsplit = (side, n) => n > 0 ? `\u26A0 ${side}: ${n} tool call${n > 1 ? 's' : ''} not split into toolpaths \u2014 post layout not recognized` : '';
+    if (lastDiffResult && leftLines > 0) warn.push(unsplit('Left', (lastDiffResult.leftLayout || {}).unsplit || 0));
+    if (lastDiffResult && rightLines > 0) warn.push(unsplit('Right', (lastDiffResult.rightLayout || {}).unsplit || 0));
     if (leftLines > 0 && rightLines > 0) {
       const ratio = Math.abs(leftLines - rightLines) / Math.max(leftLines, rightLines);
       if (ratio > 0.1) warn.push('\u26A0 Line count differs significantly \u2014 verify correct files are loaded');
       const moved = currentToolpaths.left.filter(t => t.movedPeer).length;
       if (moved) warn.push(`\u26A0 Toolpath order changed (${moved} moved)`);
     }
-    center.textContent = warn.join('   ');
+    center.textContent = warn.filter(Boolean).join('   ');
+  }
+
+  /** Status bar: which post layout each file was read with (see segmentIntoToolpaths). */
+  const LAYOUT_NAMES = {
+    'divider': 'divider',
+    'blank-comments': 'old',
+    'name-first': 'v7.2',
+    'single-comment': 'stock',
+    'g100-only': 'G100 only',
+    'sections': 'comments only'
+  };
+  const LAYOUT_HINTS = {
+    'divider': 'divider: (----------) starts each toolpath (APW M v8.8.1+, R v2.1+)',
+    'blank-comments': 'old (APW M post v5.1 and older): blank line, (job - tool), (op name)',
+    'name-first': 'v7.2: blank line, (op name), setup lines, (job - tool), (strategy)',
+    'single-comment': 'stock (Speedio M / R650 modified-header posts): blank line, (op name), setup lines, G100. Not yet checked on a real file: check toolpath labels',
+    'g100-only': 'G100 only: no toolpath name comments found, split at tool calls',
+    'sections': 'comments only: no tool calls found, split at long comments'
+  };
+  function updateLayoutIndicator(leftLines, rightLines) {
+    const el = document.getElementById('stat-layout');
+    if (!el) return;
+    const r = lastDiffResult;
+    const one = (info, n) => !n ? '–' : (info && info.layout ? (LAYOUT_NAMES[info.layout] || info.layout) : 'none');
+    const L = r && r.leftLayout, R = r && r.rightLayout;
+    el.textContent = one(L, leftLines) + ' / ' + one(R, rightLines);
+    const hint = (side, info, n) => n && info && info.layout ? `${side}: ${LAYOUT_HINTS[info.layout] || info.layout}` +
+      (info.unsplit ? ` \u2014 ${info.unsplit} of ${info.toolCalls} tool calls not split` : '') : '';
+    el.title = ['How each file was split into toolpaths', hint('Left', L, leftLines), hint('Right', R, rightLines)]
+      .filter(Boolean).join('\n');
+    el.classList.toggle('status-warn', !!((L && L.unsplit && leftLines) || (R && R.unsplit && rightLines)));
   }
 
   /** Status bar: shows when any compare setting is not the factory default. */
