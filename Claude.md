@@ -17,7 +17,7 @@ Accuracy and clarity are the top priority.
 ## File Structure
 
 ```
-gcode-compare/
+G_Code_Compare_Tool/
 ├── index.html          — layout, UI skeleton, loads all scripts
 ├── css/
 │   └── style.css       — all styles (dark theme, deco colors, separator UI)
@@ -39,10 +39,14 @@ gcode-compare/
 │   ├── Brother Speedio M multi-tasking - APW_v8_9_1.cps
 │   └── Brother Speedio R - APW_R_v2.cps
 ├── Examples/           — O1158 (old layout), O1268 (new divider layout, R post),
-│                         O1095_old_post (old) + O1095_v7.2_post (v7.2) — same job
+│                         O1095_old_post (old) + O1095_v7.2_post (v7.2) — same job,
+│                         + screenshots of real post output (*.png)
 ├── tests/
 │   └── engine.test.js  — diff engine tests (run: node tests/engine.test.js)
-└── CLAUDE.md
+├── arc.png, moved.png, status.png   — UI reference screenshots
+├── gcode-diff-tool-prompt-v2.pdf, claude-code-kickoff.pdf   — original spec / kickoff
+├── LICENSE
+└── Claude.md
 ```
 
 No build step. CDN imports only. Opens directly from disk.
@@ -60,10 +64,11 @@ Sections (keep related items grouped in the right one):
 - How it works — the passes (1 Read, 2 Split toolpaths, 3 Match toolpaths,
   4 Line up lines, 5 Compare, 6 Tolerance, F Your filters)
 - Always checked — grouped: Motion and position / Tool and spindle /
-  Work offsets / Program flow / Added-removed lines
+  Work offsets / Program flow / Comments / Added-removed lines
 - Feeds & Speeds — how each column is found (keep in sync with feeds.js)
 - Tool Table — columns, warnings, red/dim rule (keep in sync with tools.js)
-- Filters you control — Comparison rules table, Tolerance table, Show/hide
+- Filters you control — Comparison rules table, Tolerance table, Accept a change,
+  Show/hide
 - Colours
 - Variable values (what MacroEval works out / leaves unknown)
 - Info panel (hover help)
@@ -286,7 +291,7 @@ tpMatch, using match.opStart / opEnd (set in computeSemanticDiff).
 - tags: no change / feeds / shifted XYZ / lead-in / recalculated / N other /
   only in left|right. Shown on header bars (labelParts.status) and in Changes popup.
 
-**Stats** (`countStats`): counts critical (incl. workoffset), minor, added, removed.
+**Stats** (`countStats`): counts critical (incl. workoffset), bigmove, minor, added, removed.
 Not used by the UI — app.js counts only what is actually displayed.
 
 ### Editor (`editor.js`)
@@ -348,7 +353,7 @@ Not used by the UI — app.js counts only what is actually displayed.
   ignoreWhitespace (ON), ignoreCase (ON), normalizeGMCodes (ON),
   ignoreLineNumbers (ON), ignoreBlockDelete (OFF), decimalPointMatters (OFF)
 - minorThreshold (default: 0.001), majorThreshold (default: 0.01)
-- syncScroll (ON)
+- syncScroll (ON), showVarValues (ON)
 - Settings version bump clears stale saved settings
 - All comparison-rule settings are passed to the engine and change results
 
@@ -391,8 +396,9 @@ Not used by the UI — app.js counts only what is actually displayed.
 **Diff navigation**: F7 / Shift+F7 / Prev/Next buttons, skips tolerance and
 disabled-toolpath ops
 
-**Status bar**: Toolpaths L/R, Work offset count, Critical count, Minor count, Lines L/R,
-line-count mismatch warning (>10% difference); right side: control, units, privacy note, cursor pane + position
+**Status bar**: Toolpaths L/R, Work offset count, Critical count, Big move count, Minor count,
+Lines L/R, line-count mismatch warning (>10% difference); right side: control, units,
+layout, no-decimal check, settings changed, privacy note, cursor pane + position
 
 **Other**: New (clear both), Swap panes, Load Example (built-in test G-code)
 
@@ -612,7 +618,7 @@ This list will grow — add new rules to classifyTokens only.
 | Arc format | coordinate (tolerance) | Same G2/G3, R on one side, I/J/K on the other (arcFormatDiff): radius delta graded by tolerance, note "same arc". Critical if R sign picks the other side of 180°, I/J/K is a full circle, or start point unknown. Plane from trackContext (G17/G18/G19) |
 | Rotary rollover | critical | A/B/C values one full turn apart (field rotaryWrap-X, with note). Kept red: rollover / turn direction |
 | Block delete | critical | / on one side only (unless Ignore block delete) |
-| Coordinate > major | critical | Max delta beyond majorThreshold |
+| Coordinate > major | bigmove (orange) | Max delta beyond majorThreshold. Hides with its toolpath (not alwaysShow) |
 | N-number | minor | Only when Ignore N-numbers is off |
 | O-number | minor | Program number difference |
 | Format | minor | G01 vs G1 (normalize off), case (ignore case off), whitespace (ignore whitespace off) — only when nothing else differs |
@@ -700,8 +706,9 @@ Tuned for Fusion 360 posts on Brother Speedio. Key behaviors to preserve:
 
 ## Things NOT to Build
 
-- Accept/review workflow (dropped)
-- Back-plotter / toolpath visualization (deferred indefinitely)
+- Per-line review / sign-off workflow (the rule-based "find and accept" above is
+  the only accept feature)
+- Back-plotter: only as the Future Idea "Overlay backplot" — ask Dan before designing it
 - Automatic noise detection (user controls noise via toolpath checkboxes)
 - Fuzzy or AI-based diff
 - Backend, server, npm, or build step of any kind
